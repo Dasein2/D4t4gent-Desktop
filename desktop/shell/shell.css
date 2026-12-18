@@ -17,11 +17,3 @@ button[data-action=retry]{background:#2563eb;color:white;margin-left:10px}
 .tray div{font:600 13px "Segoe UI",sans-serif;padding:6px 10px 9px;border-bottom:1px solid var(--border);margin-bottom:2px;display:flex;align-items:center;gap:8px}
 .tray button{text-align:left;font-size:13px;padding:7px 10px}
 .tray [data-action=quit]:hover{color:#dc2626}
-.install main{width:100%;max-width:410px}
-.install p{font-size:13px}
-.install #close{position:absolute;right:8px;top:8px;color:var(--muted);display:grid;place-items:center}
-.install #close[hidden]{display:none}
-.install #close:hover{color:white;background:#c42b1c}
-.install #accept{color:white;background:#2563eb;font-weight:500;min-width:166px;padding:10px 22px;margin-top:24px}
-.install #accept:hover{background:#1d4ed8}
-.install small{display:block;font-size:11px;color:var(--muted);margin-top:16px}

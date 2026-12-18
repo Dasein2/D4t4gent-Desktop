@@ -65,7 +65,7 @@ fn protect(data: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
     }
 }
 
-fn user_key(dir: &Path) -> io::Result<String> {
+fn user_key(dir: &Path, data: &Path) -> io::Result<String> {
     let path = dir.join("master.dpapi");
     match fs::read(&path) {
         Ok(bytes) => {
@@ -82,7 +82,7 @@ fn user_key(dir: &Path) -> io::Result<String> {
                 "model-key.json",
             ]
             .iter()
-            .any(|p| dir.join("data").join(p).exists())
+            .any(|p| data.join(p).exists())
             {
                 return Err(io::Error::other("missing key"));
             }
@@ -139,11 +139,13 @@ impl Runtime {
     pub fn launch(
         root: PathBuf,
         dir: &Path,
+        storage: &crate::locations::Storage,
         token: &str,
         mut event: impl FnMut(serde_json::Value) + Send + 'static,
     ) -> io::Result<Self> {
-        fs::create_dir_all(dir.join("data"))?;
-        let key = user_key(dir)?;
+        fs::create_dir_all(dir)?;
+        fs::create_dir_all(&storage.data)?;
+        let key = user_key(dir, &storage.data)?;
         let mut cmd = Command::new(root.join("node.exe"));
         // Tauri may return a verbatim Windows resource path. Node's CLI resolves a
         // relative entry reliably even for directories with Unicode and spaces.
@@ -180,8 +182,8 @@ impl Runtime {
             ])
             .map_err(io::Error::other)?,
         )
-        .env("DATA_AGENT_DATA_DIR", dir.join("data"))
-        .env("NODE_COMPILE_CACHE", dir.join("cache"));
+        .env("DATA_AGENT_DATA_DIR", &storage.data)
+        .env("NODE_COMPILE_CACHE", &storage.cache);
         let mut child = cmd.spawn()?;
         let job = match Job::attach(&child) {
             Ok(job) => job,
@@ -230,14 +232,20 @@ mod tests {
     fn user_key_survives_restart_and_fails_closed() {
         let dir = env::temp_dir().join(secret().unwrap());
         fs::create_dir(&dir).unwrap();
-        let key = user_key(&dir).unwrap();
-        assert_eq!(user_key(&dir).unwrap(), key);
+        let data = dir.join("separate");
+        let key = user_key(&dir, &data).unwrap();
+        assert_eq!(user_key(&dir, &data).unwrap(), key);
         let path = dir.join("master.dpapi");
         assert_ne!(fs::read(&path).unwrap(), key.as_bytes());
         fs::write(&path, b"corrupt").unwrap();
-        assert!(user_key(&dir).is_err());
+        assert!(user_key(&dir, &data).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"corrupt");
         fs::remove_file(path).unwrap();
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("connections.json"), b"[]").unwrap();
+        assert!(user_key(&dir, &data).is_err());
+        fs::remove_file(data.join("connections.json")).unwrap();
+        fs::remove_dir(data).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 }

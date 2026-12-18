@@ -1,45 +1,275 @@
-use std::{env, fs, path::PathBuf, thread, time::Duration};
-use tauri::{
-    webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+use crate::locations::{self, Config, Storage};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
+use tauri::{
+    webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use windows::{
+    core::{HRESULT, HSTRING},
+    Win32::{
+        Foundation::{ERROR_CANCELLED, HWND},
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED,
+        },
+        UI::{
+            Shell::{
+                FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+                FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+            },
+            WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK},
+        },
+    },
+};
+
+pub fn warn(text: &str) {
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from("D4t4gent · 存储位置"),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
 
 fn signal(name: &str) -> PathBuf {
     env::current_exe().unwrap().parent().unwrap().join(name)
 }
 
-#[tauri::command]
-fn install_action(window: WebviewWindow, action: String) {
-    if window.label() != "installer" {
-        return;
-    }
-    match action.as_str() {
-        "accept" => {
-            let _ = fs::write(signal("accept.flag"), b"ok");
+// NSIS uses UTF-16LE. Never embed selected paths in a command line or script.
+fn initial(name: &str) -> Result<PathBuf, String> {
+    let bytes = fs::read(signal(name)).map_err(|_| "无法读取安装目录。")?;
+    let words: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(words.strip_prefix(&[0xfeff]).unwrap_or(&words))
+        .map(PathBuf::from)
+        .map_err(|_| "安装路径编码无效。".into())
+}
+
+pub fn program() -> PathBuf {
+    let exe = env::current_exe().unwrap();
+    exe.parent().unwrap().parent().unwrap().to_path_buf()
+}
+
+fn installer(window: &WebviewWindow) -> Result<bool, String> {
+    let url = window.url().map_err(|_| "无法验证窗口。")?;
+    if url.host_str() == Some("tauri.localhost")
+        && url.port().is_none()
+        && url.path() == "/setup.html"
+    {
+        match window.label() {
+            "installer" => return Ok(true),
+            "locations" => return Ok(false),
+            _ => (),
         }
-        "cancel" if !signal("accept.flag").exists() || signal("error.flag").exists() => {
+    }
+    Err("仅允许本地设置窗口执行此操作。".into())
+}
+
+#[tauri::command]
+pub fn location_info(window: WebviewWindow) -> Result<serde_json::Value, String> {
+    let install = installer(&window)?;
+    let home = crate::data_dir();
+    let cfg = Config::read(&home)?;
+    let current = if install {
+        initial("initial.txt")?
+    } else {
+        program()
+    };
+    Ok(serde_json::json!({
+        "install":install, "program":current,"version":env!("CARGO_PKG_VERSION"),
+        "defaultProgram":locations::default_program(&home),"defaults":Storage::defaults(&home),
+        "selected":cfg.selected(&home),"active":cfg.active(&home),
+        "registered": if install { initial("registered.txt")? } else { current.clone() }
+    }))
+}
+
+// A filesystem-only shell picker on its own STA. The WebView never gets a
+// directory listing, a shell handle or a generic filesystem permission.
+fn choose(owner: isize, start: &Path) -> windows::core::Result<Option<String>> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = (|| {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetOptions(
+                dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT,
+            )?;
+            if locations::check_path(start, "起始位置", 180).is_ok() {
+                if let Some(folder) = start.ancestors().find(|p| p.is_dir()) {
+                    if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                        &HSTRING::from(folder.as_os_str()),
+                        None,
+                    ) {
+                        let _ = dialog.SetFolder(&item);
+                    }
+                }
+            }
+            if let Err(e) = dialog.Show(Some(HWND(owner as _))) {
+                if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                    return Ok(None);
+                }
+                return Err(e);
+            }
+            let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let value = path.to_string();
+            CoTaskMemFree(Some(path.0.cast()));
+            Ok(Some(value?))
+        })();
+        CoUninitialize();
+        result
+    }
+}
+
+#[tauri::command]
+pub async fn browse_location(
+    window: WebviewWindow,
+    start: PathBuf,
+) -> Result<Option<String>, String> {
+    installer(&window)?;
+    let owner = window.hwnd().map_err(|_| "无法定位窗口。")?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || choose(owner, &start))
+        .await
+        .map_err(|_| "无法打开文件夹选择器。")?
+        .map_err(|_| "无法打开文件夹选择器，请直接输入路径。".into())
+}
+
+fn validate_install(target: &Path, storage: &Storage) -> Result<(), String> {
+    let home = crate::data_dir();
+    let old = initial("registered.txt")?;
+    let registered = (!old.as_os_str().is_empty()).then_some(old.as_path());
+    locations::check_program(target, registered, &home)?;
+    let cfg = Config::read(&home)?;
+    cfg.validate(&home, target, storage)?;
+    if let Some(previous) = registered.filter(|p| *p != target) {
+        cfg.validate(&home, previous, storage)?;
+    }
+    Ok(())
+}
+pub fn silent_check() -> Result<(), String> {
+    let home = crate::data_dir();
+    validate_install(
+        &initial("initial.txt")?,
+        &Config::read(&home)?.selected(&home),
+    )
+}
+
+#[tauri::command]
+pub fn save_locations(
+    window: WebviewWindow,
+    target: PathBuf,
+    storage: Storage,
+) -> Result<(), String> {
+    let home = crate::data_dir();
+    if !installer(&window)? {
+        let cfg = Config::read(&home)?;
+        cfg.validate(&home, &program(), &storage)?;
+        return cfg.schedule(&home, storage);
+    }
+    if signal("accept.flag").exists() {
+        return Err("安装已开始。".into());
+    }
+    validate_install(&target, &storage)?;
+    let bytes: Vec<u8> = target
+        .to_str()
+        .unwrap()
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(signal("target.txt"), bytes)
+        .and_then(|_| fs::write(signal("accept.flag"), b"ok"))
+        .map_err(|_| "无法写入安装临时目录。")?;
+    thread::spawn(move || {
+        // Commit preferences only after NSIS has switched the complete payload.
+        for _ in 0..6000 {
+            if signal("error.flag").exists() {
+                break;
+            }
+            if signal("ready.flag").exists() {
+                let result = Config::read(&home).and_then(|cfg| cfg.schedule(&home, storage));
+                let name = if result.is_ok() {
+                    "saved.flag"
+                } else {
+                    "failed.flag"
+                };
+                let _ = fs::write(signal(name), b"ok");
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_locations(window: WebviewWindow) -> Result<(), String> {
+    if installer(&window)? {
+        if !signal("accept.flag").exists() || signal("error.flag").exists() {
             let _ = fs::write(signal("cancel.flag"), b"cancel");
             window.app_handle().exit(0);
         }
-        _ => {}
+    } else {
+        let _ = window.close();
     }
+    Ok(())
+}
+
+fn build_window(app: &AppHandle, install: bool, cache: PathBuf) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::new(
+        app,
+        if install { "installer" } else { "locations" },
+        WebviewUrl::App("setup.html".into()),
+    )
+    .title(if install {
+        "安装 D4t4gent"
+    } else {
+        "存储位置 · D4t4gent"
+    })
+    .inner_size(650., 554.)
+    .min_inner_size(510., 410.)
+    .center()
+    .devtools(false)
+    .data_directory(cache)
+    .on_new_window(|_, _| NewWindowResponse::Deny)
+    .on_navigation(|url| url.host_str() == Some("tauri.localhost") && url.path() == "/setup.html")
+    .build()
+}
+
+pub fn open(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        if let Some(w) = app.get_webview_window("locations") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+            return;
+        }
+        let cache = app.state::<Storage>().webview();
+        if build_window(&app, false, cache).is_err()
+            && app.get_webview_window("locations").is_none()
+        {
+            warn("无法打开存储位置，请退出应用后重试。");
+        }
+    });
 }
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![install_action])
+        .invoke_handler(tauri::generate_handler![
+            location_info,
+            browse_location,
+            save_locations,
+            cancel_locations
+        ])
         .setup(|app| {
-            let window =
-                WebviewWindowBuilder::new(app, "installer", WebviewUrl::App("setup.html".into()))
-                    .title("安装 D4t4gent")
-                    .decorations(false)
-                    .resizable(false)
-                    .inner_size(502., 340.)
-                    .center()
-                    .devtools(false)
-                    .on_new_window(|_, _| NewWindowResponse::Deny)
-                    .on_navigation(|url| url.host_str() == Some("tauri.localhost"))
-                    .build()?;
+            let window = build_window(app.handle(), true, signal("webview"))?;
             window.on_window_event(|event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     if !signal("accept.flag").exists() || signal("error.flag").exists() {
@@ -50,12 +280,13 @@ pub fn run() {
                 }
             });
             thread::spawn(move || {
-                for _ in 0..3600 {
+                let mut failed = false;
+                for _ in 0..6300 {
                     if signal("done.flag").exists() {
-                        window.app_handle().exit(0);
-                        return;
+                        break;
                     }
-                    if signal("error.flag").exists() {
+                    if !failed && signal("error.flag").exists() {
+                        failed = true;
                         let _ = window.eval("window.installFailed?.()");
                     }
                     thread::sleep(Duration::from_millis(200));

@@ -6,7 +6,7 @@ import express from "express";
 import type { AppConfig } from "../config.js";
 import { SELECTABLE_MODEL_APIS } from "../agent/model-apis.js";
 
-const actions = ["hide", "minimize", "maximize", "drag", "quit", "restore"];
+const actions = ["hide", "minimize", "maximize", "drag", "quit", "restore", "locations"];
 const assets = ["desktop.js", "desktop.css"] as const;
 const preference = /^data-agent-(?:desktop-intro-v1|theme|context-collapsed|assets-collapsed|asset-groups-v1|rail-widths|model-prefs|pinned-(?:session-ids|group-keys|groups))$/;
 

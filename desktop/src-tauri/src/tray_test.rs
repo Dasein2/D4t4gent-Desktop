@@ -4,8 +4,8 @@ use std::{fs, time::Duration};
 #[test]
 fn tray_theme_accepts_only_known_values() {
     let dir = env::temp_dir().join(runtime::secret().unwrap());
-    fs::create_dir_all(dir.join("data")).unwrap();
-    let file = dir.join("data/desktop.json");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("desktop.json");
     assert_eq!(tray_theme(&dir), "");
     for (value, expected) in [("dark", "dark"), ("light", "light"), ("other", "")] {
         fs::write(
@@ -16,7 +16,6 @@ fn tray_theme_accepts_only_known_values() {
         assert_eq!(tray_theme(&dir), expected);
     }
     fs::remove_file(file).unwrap();
-    fs::remove_dir(dir.join("data")).unwrap();
     fs::remove_dir(dir).unwrap();
 }
 
@@ -33,12 +32,13 @@ fn tray_webview() {
     let app = tauri::Builder::default()
         .any_thread()
         .manage(Desktop::default())
+        .manage(locations::Storage::defaults(&root))
         .invoke_handler(tauri::generate_handler![shell_action])
         .setup(move |app| {
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("D4t4gent · Windows test")
-                    .data_directory(data_dir().join("webview"))
+                    .data_directory(locations::Storage::defaults(&root).webview())
                     .inner_size(460., 310.)
                     .visible(false)
                     .decorations(false)

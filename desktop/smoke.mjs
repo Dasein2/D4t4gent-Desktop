@@ -111,6 +111,7 @@ async function check(pass) {
     }
     await api("/desktop/preferences","PUT",{"data-agent-token":"not-a-display-option"},400);
     await api("/desktop/window/invalid","POST",undefined,404);
+    await api("/desktop/window/locations","POST",undefined,204);
     assert((await api("/v1/model/providers")).editable);
     if(pass===1){
       const config={name:"Loopback",api:"openai-completions",baseUrl:"http://127.0.0.1:"+provider.address().port+"/v1",

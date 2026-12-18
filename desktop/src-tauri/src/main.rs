@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod locations;
 mod runtime;
 mod setup;
 #[cfg(test)]
@@ -15,7 +16,7 @@ use std::{
 };
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    webview::NewWindowResponse,
+    webview::{DownloadEvent, NewWindowResponse},
     AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
@@ -79,6 +80,7 @@ fn command(app: &AppHandle, action: &str) {
             let _ = window.start_dragging();
         }
         "restore" => restore(app),
+        "locations" => setup::open(app),
         "quit" => quit(app, false),
         "retry" => quit(app, true),
         _ => {}
@@ -114,7 +116,7 @@ fn tray_click(app: &AppHandle, button: MouseButton, x: f64, y: f64) {
 }
 
 fn tray_theme(dir: &std::path::Path) -> &'static str {
-    let prefs = std::fs::read(dir.join("data").join("desktop.json"))
+    let prefs = std::fs::read(dir.join("desktop.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     match prefs.as_ref().and_then(|p| p["data-agent-theme"].as_str()) {
@@ -127,8 +129,8 @@ fn tray_theme(dir: &std::path::Path) -> &'static str {
 fn show_tray(app: AppHandle, x: f64, y: f64) {
     // Creating WebView2 synchronously in a Windows tray callback can deadlock.
     thread::spawn(move || {
-        let dir = data_dir();
-        let theme = tray_theme(&dir);
+        let storage = app.state::<locations::Storage>();
+        let theme = tray_theme(&storage.data);
         let menu = if let Some(menu) = app.get_webview_window("tray") {
             let _ = menu.eval(format!("document.documentElement.dataset.theme='{theme}'"));
             menu
@@ -143,7 +145,7 @@ fn show_tray(app: AppHandle, x: f64, y: f64) {
                     .resizable(false)
                     .always_on_top(true)
                     .devtools(false)
-                    .data_directory(dir.join("webview"))
+                    .data_directory(storage.webview())
                     .initialization_script(format!("window.d4Theme='{theme}'"))
                     .on_new_window(|_, _| NewWindowResponse::Deny)
                     .on_navigation(|url| url.host_str() == Some("tauri.localhost"))
@@ -206,12 +208,49 @@ fn report_failure(app: &AppHandle) {
 
 fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = data_dir();
+    let storage = match load_storage(&dir) {
+        Ok(storage) => storage,
+        Err(reason) => {
+            setup::warn(&reason);
+            app.handle().exit(1);
+            return Ok(());
+        }
+    };
+    app.manage(storage.clone());
+    let exports = storage.exports.clone();
     let token = runtime::secret()?;
     let port = app.state::<Desktop>().port.clone();
     let window = WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
         .title("D4t4gent").inner_size(1320.,850.).min_inner_size(840.,570.)
         .decorations(false).shadow(true).center().disable_drag_drop_handler().devtools(false)
-        .general_autofill_enabled(false).data_directory(dir.join("webview"))
+        .general_autofill_enabled(false).data_directory(storage.webview())
+        .on_download(move |view,event| {
+            let failed = || {let _=view.eval("window.dispatchEvent(new Event('d4-export-failed'))");};
+            match event {
+                DownloadEvent::Requested{url,destination} => {
+                    let port=view.app_handle().state::<Desktop>().port.load(Ordering::Acquire);
+                    let prefix=format!("http://127.0.0.1:{port}/");
+                    // Trend charts use data URLs. Other exports are local Blob URLs.
+                    let image = (url.as_str().starts_with("data:image/png;") && destination.extension().is_some_and(|e|e=="png"))
+                        || (url.as_str().starts_with("data:image/svg+xml;") && destination.extension().is_some_and(|e|e=="svg"));
+                    if port==0 || !(image || url.as_str().starts_with(&format!("blob:{prefix}")) || url.as_str().starts_with(&prefix)) {
+                        failed();
+                        return false;
+                    }
+                    let Some(path)=locations::export_path(&exports,destination) else {
+                        failed();
+                        return false;
+                    };
+                    *destination=path;
+                }
+                DownloadEvent::Finished{success:false,..} => failed(),
+                DownloadEvent::Finished{success:true,..} => {
+                    let _=view.eval("window.dispatchEvent(new Event('d4-export-saved'))");
+                }
+                _ => ()
+            }
+            true
+        })
         .on_navigation(move |url| {
             let p = port.load(Ordering::Acquire);
             url.scheme()=="http" && match url.host_str() {
@@ -259,7 +298,7 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .join("runtime");
     thread::spawn(move || {
         let receiver = handle.clone();
-        let result = runtime::Runtime::launch(root, &dir, &token, move |msg| {
+        let result = runtime::Runtime::launch(root, &dir, &storage, &token, move |msg| {
             let state = receiver.state::<Desktop>();
             if state.closing.load(Ordering::Acquire) {
                 return;
@@ -291,14 +330,38 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn load_storage(home: &std::path::Path) -> Result<locations::Storage, String> {
+    let mut cfg = locations::Config::read(home)?;
+    match cfg.activate(home, &setup::program()) {
+        Ok(storage) => Ok(storage),
+        Err(error) => {
+            cfg.discard_pending(home)?;
+            let old = cfg.activate(home, &setup::program())?;
+            setup::warn(&format!(
+                "{error}\n本次继续使用原位置。请在应用菜单的「存储位置」中重新选择。"
+            ));
+            Ok(old)
+        }
+    }
+}
+
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-install")) {
+        std::process::exit(if setup::silent_check().is_ok() { 0 } else { 1 });
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--installer")) {
         return setup::run();
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)))
         .manage(Desktop::default())
-        .invoke_handler(tauri::generate_handler![shell_action])
+        .invoke_handler(tauri::generate_handler![
+            shell_action,
+            setup::location_info,
+            setup::save_locations,
+            setup::browse_location,
+            setup::cancel_locations
+        ])
         .setup(launch)
         .build(tauri::generate_context!())
         .expect("D4t4gent")

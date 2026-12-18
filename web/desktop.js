@@ -11,6 +11,7 @@
     restore: "M8 8V5h11v11h-3M5 8h11v11H5Z", more: "M4 6h16M4 12h16M4 18h16",
     next: "M4 12h16m-6-6 6 6-6 6", back: "M20 12H4m6-6-6 6 6 6", check: "m4 12 5 5L20 6",
     quit: "M12 3v9M6.5 5.6a9 9 0 1 0 11 0",
+    folder: "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18",
     database: "M4 6c0-5 16-5 16 0S4 11 4 6v12c0 5 16 5 16 0V6M4 12c0 5 16 5 16 0",
     model: "M3 7h18M3 17h18M8 4v6m8 4v6",
     shield: "M12 3 4 6v6c0 4 4 8 8 9 4-1 8-5 8-9V6ZM8.5 12l2.5 2.5 4.5-5",
@@ -51,6 +52,8 @@
     clearTimeout(timer);
     timer = setTimeout(() => item.hidden = true, 3600);
   }
+  window.addEventListener("d4-export-failed", () => toast("未能导出文件，请检查「存储位置」里的导出目录和磁盘空间。"));
+  window.addEventListener("d4-export-saved", () => toast("文件已保存。可在应用菜单的「存储位置」中查看导出目录。"));
   function ask(kind, message, value) {
     return new Promise(resolve => {
       const input = kind === "prompt", alert = kind === "alert";
@@ -94,8 +97,9 @@
     $("btnCommands").title = "命令面板 Ctrl + K";
     const menu = document.createElement("div");
     menu.id = "dMenuList"; menu.hidden = true;
-    menu.innerHTML = `<div class="d-version">D4t4gent <span>Windows · 0.1.0</span></div>
+    menu.innerHTML = `<div class="d-version">D4t4gent <span>Windows · 0.1.1</span></div>
       <button id="dGuide">${icon("steps")}设置向导</button>
+      <button id="dLocations">${icon("folder")}存储位置</button>
       <button id="dTray">${icon("down")}收起到托盘</button>
       <button id="dQuit">${icon("quit")}退出应用</button>`;
     head.append(menu);
@@ -120,6 +124,7 @@
     $("dMax").onclick = () => action("maximize");
     $("dClose").onclick = $("dTray").onclick = () => action("hide");
     $("dGuide").onclick = () => void setup(ctx);
+    $("dLocations").onclick = () => action("locations");
     $("dQuit").onclick = async () => {
       if (ctx.state.taskId && !await confirm("退出应用将停止正在进行的分析。仍要退出吗？")) return;
       await persist(); await action("quit");
