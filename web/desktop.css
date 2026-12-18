@@ -1,0 +1,152 @@
+/* Windows shell and first-run extensions to workbench.css */
+html[data-desktop] body {height:100dvh;overflow:hidden;background:var(--panel)}
+@media (forced-colors:none) {
+  html[data-desktop] :is(dialog,.cx-body,#dSetup,#dOptions,.context-content,.mm-list,.d-wizard) {
+    scrollbar-width:auto;
+    scrollbar-color:auto;
+  }
+  html[data-desktop] ::-webkit-scrollbar {width:9px;height:9px}
+  html[data-desktop] ::-webkit-scrollbar-button {display:none}
+  html[data-desktop] ::-webkit-scrollbar-corner,
+  html[data-desktop] ::-webkit-scrollbar-track {background:transparent}
+  html[data-desktop] ::-webkit-scrollbar-thumb {
+    background:var(--border-strong);
+    border:2px solid transparent;
+    background-clip:padding-box;
+    border-radius:10px;
+  }
+  html[data-desktop] ::-webkit-scrollbar-thumb:hover {background-color:var(--muted)}
+  html[data-desktop] input[type=checkbox] {
+    appearance:none;display:inline-grid;place-content:center;width:15px;height:15px;
+    padding:0;border:1px solid var(--border-strong);border-radius:4px;
+    background:var(--panel);cursor:pointer;
+  }
+  html[data-desktop] input[type=checkbox]:checked,
+  html[data-desktop] input[type=checkbox]:indeterminate {
+    background:#2563eb;border-color:#2563eb;
+  }
+  html[data-desktop] input[type=checkbox]:checked::before {
+    content:"";width:7px;height:4px;border:solid white;border-width:0 0 2px 2px;
+    transform:translateY(-1px) rotate(-45deg);
+  }
+  html[data-desktop] input[type=checkbox]:indeterminate::before {
+    content:"";width:7px;height:2px;background:white;
+  }
+  html[data-desktop] input[type=checkbox]:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+  html[data-desktop] input[type=checkbox]:disabled {cursor:default;opacity:.54}
+}
+html[data-desktop]:not(.d-ready) body > :not(.d-disconnected) {visibility:hidden}
+html[data-desktop] #accountGate, #legacyTokenFields, #legacyProfileOptIn, #legacyModel, #adminLink, #menuAdmin,
+#accountUser, #btnLogout, #menuLogout, #system .mm-eyebrow, .d-setting .header-actions > :not(#btnTheme) {display:none!important}
+body > header {padding:0 0 0 16px;gap:12px;background:var(--panel);backdrop-filter:none;user-select:none;z-index:45}
+body > header img {-webkit-user-drag:none}
+body > header .brand-lockup {height:30px}
+body > header .brand {align-self:stretch}
+.d-icon {flex:none;display:inline-block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.d-controls {display:flex;align-self:stretch;align-items:stretch;gap:0}
+.d-controls button.ghost {padding:0;border:0;border-radius:0;box-shadow:none;display:grid;place-items:center;width:44px;height:auto;min-height:44px;color:var(--text-secondary)}
+.d-controls button.ghost:hover {background:var(--surface-hover)}
+.d-controls .d-icon {width:17px;height:17px;stroke-width:1.45}
+.d-controls #dMax .d-icon {width:15px;height:15px}
+.d-controls #dClose:hover {background:#c42b1c;color:white}
+.d-controls #dMenu {margin-right:4px}
+.d-controls #dMenu:after {content:"";position:absolute;right:134px;height:18px;border-right:1px solid var(--border)}
+#dMenuList,.d-edit-menu {position:fixed;display:grid;gap:2px;z-index:2147483645;box-shadow:var(--shadow-lg);background:var(--panel);border-radius:10px;padding:6px;min-width:128px}
+#dMenuList {top:46px;right:126px;width:210px}
+#dMenuList[hidden],.d-edit-menu[hidden],#dSetup [hidden],#dMenuList [hidden],#dToast[hidden] {display:none!important}
+#dMenuList button,.d-edit-menu button {padding:8px 10px;display:flex;align-items:center;justify-content:flex-start;gap:10px;border:0;box-shadow:none;text-align:left;background:transparent;color:var(--text);font-weight:500}
+#dMenuList button:hover,.d-edit-menu button:not(:disabled):hover {background:var(--surface-hover)}
+#dMenuList #dQuit:hover {color:var(--err);background:var(--err-bg)}
+.d-version {display:flex;align-items:center;justify-content:space-between;color:var(--text);font-weight:600;font-size:13px;margin:4px 8px 5px;padding-bottom:9px;border-bottom:1px solid var(--border)}
+.d-version span {font-weight:400;font-size:11px;color:var(--muted)}
+.d-setting body > header {border-bottom-color:transparent}
+.d-setting #btnTheme {display:inline-flex!important}
+.d-setting body>main {visibility:hidden}
+.d-setting body>main:has(dialog[open]) {visibility:visible}
+.d-setting #connectionDialog {visibility:visible}
+#dSetup {position:fixed;inset:var(--header-h) 0 0;display:flex;align-items:safe center;justify-content:center;padding:32px;z-index:32;background:var(--panel);overflow:auto}
+.d-wizard {display:grid;grid-template-columns:260px minmax(340px,476px);gap:clamp(46px,6vw,96px);width:min(100%,850px);align-items:stretch;min-height:494px;margin:0 auto 4vh}
+.d-wizard aside {display:flex;flex-direction:column;padding:8px 34px 8px 0;background:none;border:0;border-right:1px solid var(--border);gap:28px;min-width:0}
+.d-wizard h2 {color:var(--text);margin:0;letter-spacing:-.02em;line-height:1.4;font-size:23px;font-weight:650;outline:0}
+.d-wizard aside h2 {font-size:17px;letter-spacing:0;margin:0 0 0 10px}
+.d-wizard nav {display:flex;flex-direction:column;gap:6px}
+.d-wizard nav button {display:flex;justify-content:flex-start;gap:12px;align-items:center;text-align:left;width:100%;min-height:64px;font-size:14px;line-height:1.45;padding:10px 12px;border:0;border-radius:9px;box-shadow:none;background:none;color:var(--text-secondary)}
+.d-wizard nav button span {min-width:0;flex:1}
+.d-wizard nav small {display:block;color:var(--muted);font-size:12px;margin-top:3px;font-weight:400;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.d-wizard nav button:hover {background:var(--surface-hover)}
+.d-wizard nav button[aria-current=step] {background:var(--accent-soft);color:var(--accent);font-weight:600}
+.d-wizard nav button>svg:last-child {visibility:hidden;width:16px;color:var(--ok)}
+.d-wizard nav button.done>svg:last-child {visibility:visible}
+.d-note {display:flex;align-items:flex-start;margin:auto 0 0 10px;gap:10px;color:var(--muted);font-size:12px;line-height:1.7}
+.d-note strong {color:var(--text-secondary);font-weight:600;font-size:13px}
+.d-note p {margin:5px 0 0;overflow-wrap:anywhere}
+.d-note .d-icon {margin-top:2px}
+#dPanel {display:flex;flex-direction:column;min-width:0;align-items:stretch}
+#dPanel>p {color:var(--muted);margin:8px 0 24px;font-size:14px;line-height:1.65}
+#dPanel #dHeading {animation:d-arrive .2s cubic-bezier(.16,1,.3,1)}
+#dPanel footer,.d-ask footer {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:auto;padding-top:16px}
+#dPanel footer button,.d-ask footer button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:37px;padding:7px 14px;font-size:14px}
+#dPanel footer button.ghost {margin-left:-10px;color:var(--muted)}
+#dPanel footer .primary {min-width:118px}
+#dForm {margin:0}
+#dForm fieldset {border:none;margin:0;padding:0;min-width:0;display:flex;flex-direction:column;gap:15px}
+#dForm .d-mode {display:flex;gap:3px;background:var(--panel-2);padding:3px;border-radius:8px}
+#dForm .d-mode button {display:block;flex:1;min-height:32px;font-weight:500;font-size:13px;color:var(--muted);background:transparent;border:0;box-shadow:none}
+#dForm .d-mode button:hover {color:var(--text)}
+#dForm .d-mode button[aria-pressed=true] {color:var(--text);background:var(--panel);box-shadow:0 1px 3px rgba(15,23,42,.13)}
+.d-field {min-width:0;position:relative}
+.d-field label {display:block;margin:0 0 6px;font-size:13px;font-weight:500;color:var(--text-secondary)}
+.d-field input,.d-field .select-trigger,.d-field select,.d-id button {min-height:38px;font-size:14px;border-radius:7px}
+.d-field input {margin:0;width:100%;padding:7px 11px;border:1px solid var(--border-strong);background:var(--panel);color:var(--text)}
+.d-field input:focus {border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.d-field input::placeholder {color:var(--muted)}
+.d-id {display:flex;align-items:center;gap:10px}
+.d-id input {flex:1;min-width:0}
+.d-id button {flex:none;white-space:nowrap;font-size:13px}
+#dOptions {max-height:140px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:4px}
+#dOptions button {display:block;text-align:left;width:100%;border:0;background:none;overflow-wrap:anywhere}
+#dOptions button:hover {background:var(--accent-soft);color:var(--accent)}
+#dPanel .d-test {display:flex;gap:8px;align-items:center;justify-content:space-between;margin:-5px -8px -10px}
+#dPanel .d-test button {font-weight:500;color:var(--accent);padding-inline:8px}
+#dPanel #dEdit {align-self:flex-start;color:var(--muted)}
+#dPanel #dStatus {margin:0;min-height:19px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+#dStatus[data-tone=error] {color:var(--err)!important}
+#dStatus[data-tone=ok] {color:var(--ok)!important}
+#dEngines {margin:0 0 22px;display:grid;gap:8px}
+#dEngines button {display:flex;align-items:center;gap:14px;padding:14px 15px;border:1px solid var(--border);border-radius:9px;background:var(--panel);text-align:left;box-shadow:none}
+#dEngines button:hover {background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
+#dEngines b {font-size:15px;font-weight:600}
+#dEngines span {margin-left:auto;font:12px var(--font);color:var(--muted)}
+#dEngines svg {color:var(--muted);width:16px;transition:transform .16s ease-out}
+#dEngines button:hover svg {transform:translateX(2px);color:var(--accent)}
+.d-current {display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px;background:var(--surface-subtle);border-radius:8px;word-break:break-all;margin-bottom:14px}
+.d-current svg {color:var(--ok)} .d-current span {color:var(--muted)}
+.d-ask {width:min(410px,90vw);margin:auto;border:0;border-radius:12px;box-shadow:var(--shadow-lg);padding:22px;background:var(--panel);color:var(--text)}
+.d-ask::backdrop {background:rgb(15 23 42/.32)}
+.d-ask h2 {font-size:17px;font-weight:600;margin:0 0 10px}
+.d-ask p {font-size:14px;color:var(--text-secondary);line-height:1.7;margin:0 0 10px;overflow-wrap:anywhere}
+.d-ask input {width:100%;padding:9px;font-size:14px}
+.d-ask footer {justify-content:flex-end}
+.d-ask button.destructive {background:var(--err);border-color:var(--err);color:#fff}
+#dToast {position:fixed;bottom:26px;left:50%;transform:translateX(-50%);color:var(--panel);background:var(--text);box-shadow:var(--shadow);border-radius:8px;padding:10px 16px;font-size:13px;z-index:99}
+.d-disconnected {display:grid;align-content:center;justify-items:center}
+input::-ms-reveal,input::-ms-clear {display:none}
+input[type=number]::-webkit-inner-spin-button {appearance:none}
+body .select-menu {z-index:2147483646}
+@keyframes d-arrive {from{opacity:.55;transform:translateX(5px)}to{opacity:1;transform:none}}
+@media(max-width:1001px){
+  body>header .brand-lockup {height:27px}
+  .d-wizard {grid-template-columns:216px minmax(340px,456px);gap:44px;max-width:736px}
+  .d-wizard aside {padding-right:22px}
+  #dSetup {padding:24px}
+}
+@media(max-height:705px){
+  #dSetup {padding-block:12px}
+  .d-wizard {margin-bottom:0;min-height:438px}
+  #dForm fieldset {gap:10px}
+  #dPanel>p {margin:4px 0 13px}
+  #dPanel footer {padding-top:6px}
+  .d-field input,.d-field .select-trigger,.d-field select,.d-id button {min-height:34px}
+  .d-field label {margin-bottom:4px}
+}
+@media(prefers-reduced-motion:reduce){#dPanel #dHeading,#dEngines svg {animation:none;transition:none}}

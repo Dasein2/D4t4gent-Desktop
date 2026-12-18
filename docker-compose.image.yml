@@ -1,0 +1,120 @@
+# 由 CI（Jenkinsfile）推送的镜像部署：目标机只拉取已构建好的镜像，不在目标机上编译。
+#
+# 组成：
+#   data-agent  应用本体，只跑 HTTP（应用无原生 TLS），仅在内部网络暴露 8787
+#   https       nginx 反向代理，终结 TLS，对外提供 HTTPS
+#
+# 端口：
+#   8786 → HTTPS（可用 D4T4GENT_HTTPS_PORT 覆盖）。这是唯一对外入口。
+#   127.0.0.1:12231 → 应用直连，仅供调试 / SSH 隧道，不对外
+#   不映射 80：宿主机 80 常被其他服务占用，且这里也不需要 HTTP 跳转。
+#
+# 证书（宿主机，相对部署目录）：
+#   ssl/ip.crt   证书
+#   ssl/ip.key   私钥
+# 挂载为只读；路径可用 D4T4GENT_SSL_DIR 覆盖。
+#
+# 手动用法（在部署目录下执行，目录内需有 .env.prod 与 ssl/，提前设置 D4T4GENT_NETWORK）：
+#   D4T4GENT_IMAGE='<仓库>:<tag>' docker compose -p data-agent -f docker-compose.image.yml up -d
+#
+# 注意：
+#   - 数据卷名 data-agent-data 与 docker-compose.yml 相同，配合 -p data-agent 可继续使用已有数据。
+#   - .env.prod 里必须有 DATA_AGENT_TRUST_PROXY=1，否则应用拿不到真实客户端 IP，
+#     登录限流会把所有用户当成同一个来源（nginx 的地址）。
+
+services:
+  data-agent:
+    image: ${D4T4GENT_IMAGE:?请设置 D4T4GENT_IMAGE，例如 registry.example.com/library/d4t4gent:1-abc1234}
+    env_file: [.env.prod]
+    environment:
+      DATA_AGENT_DATA_DIR: /data
+      DATA_AGENT_HOST: 0.0.0.0
+      DATA_AGENT_PORT: "8787"
+    ports:
+      # 只绑回环：外部访问一律走 https 服务。调试时用 SSH 隧道。
+      - "127.0.0.1:${D4T4GENT_PORT:-12231}:8787"
+    networks:
+      - app_net
+    volumes:
+      - data-agent-data:/data
+    user: node
+    read_only: true
+    tmpfs:
+      # Model probing and PGlite local SQL use temp files only; keep them off the data volume.
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+          cpus: "2"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  https:
+    image: ${D4T4GENT_NGINX_IMAGE:-nginx:1.30.8-alpine}
+    # nginx 主配置走 bind mount；每次修改配置时递增版本，使 Compose 重建代理。
+    # 应用镜像更新不需要重载代理：nginx 会通过 Docker DNS 自动更新上游 IP。
+    environment:
+      NGINX_CONF_REVISION: "3"
+    depends_on:
+      data-agent:
+        condition: service_healthy
+    ports:
+      # 只暴露 HTTPS 一个端口；nginx 配置里也不再监听 80。
+      - "${D4T4GENT_HTTPS_PORT:-8786}:443"
+    networks:
+      - app_net
+    volumes:
+      - ./deploy/nginx-d4t4gent.conf:/etc/nginx/nginx.conf:ro
+      # 证书目录由运维放在部署目录下，只读挂载。
+      - ${D4T4GENT_SSL_DIR:-./ssl}/ip.crt:/etc/nginx/ssl/ip.crt:ro
+      - ${D4T4GENT_SSL_DIR:-./ssl}/ip.key:/etc/nginx/ssl/ip.key:ro
+    read_only: true
+    tmpfs:
+      # nginx 运行时写入这些目录，只读根文件系统下必须给内存盘。
+      - /var/cache/nginx:size=64m
+      - /var/run:size=8m
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "0.5"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      # 用 https + -k：自签证书无法通过链校验，这里只探活。
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  app_net:
+    # 指向目标主机已有的外部网络。
+    external: true
+    name: ${D4T4GENT_NETWORK:?请设置目标主机已有的 Docker 网络名}
+
+volumes:
+  data-agent-data:

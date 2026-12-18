@@ -1,0 +1,38 @@
+node_modules/
+dist/
+data/
+data-*/
+!skills/data-*/
+.env
+.env.*
+!.env.example
+*.log
+.tmp/
+.archify/
+tests/.env.test
+tests/.env.test.tmp
+
+# local secrets / provisioned credentials
+.secrets/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
+/desktop/release/
+/desktop/.stage/
+
+# Per-host Compose settings stay outside the shared deployment profile.
+docker-compose.override.yml
+
+# Local development instructions
+AGENTS.md
+AGENTS.override.md
+/.codex/
+
+# Local reports, browser captures and deployment secrets
+output/
+.playwright-cli/
+ssl/
+*.key
+*.p12
+*.pfx
+*.pem
+\#[0-9]*.txt
