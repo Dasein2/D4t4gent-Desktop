@@ -22,6 +22,7 @@ import {
   CATALOG_TABLE_KINDS,
   tableCountsByScope,
   catalogLimit,
+  catalogRelations,
   catalogMatch,
   CATALOG_MATCHES,
   cellText,
@@ -347,6 +348,9 @@ export class PostgresEngine implements Engine {
     }
 
     if (!columnsSent) {
+      for (const field of stream._result?.fields ?? []) {
+        columns.push({ name: field.name, type: this.typeNames.get(field.dataTypeID) ?? `oid_${field.dataTypeID}` });
+      }
       sink.onColumns?.(columns);
     }
 
@@ -456,6 +460,7 @@ export class PostgresEngine implements Engine {
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE ${this.catalogVisibility(filter.scopes)}
           ${filter.schema === undefined ? "" : `AND n.nspname = ${this.literal(filter.schema)}`}
+          ${catalogRelations(filter, "n.nspname", "c.relname", value => this.literal(value))}
           ${match.where}
       ) catalog
       ${filter.kinds ? `WHERE kind IN (${filter.kinds.map((value) => this.literal(value)).join(",")})` : ""}

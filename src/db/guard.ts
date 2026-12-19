@@ -32,6 +32,8 @@ export interface GuardOptions {
   savedQuery?: boolean;
   /** User-selected subset. Absence retains the original discovery-based policy. */
   restricted?: boolean;
+  /** Extra constraints for statements supplied by an external client. Always implies restricted. */
+  external?: { allows: (schema: string, table: string) => boolean };
 }
 
 export interface GuardResult {
@@ -176,6 +178,7 @@ const RESERVED_PREFIX_DEFAULT = "dwa_";
 
 interface Token {
   type: "word" | "quoted" | "string" | "punct";
+  quote?: string;
   value: string;
   /** Lower-cased value for words, unquoted value for quoted identifiers. */
   lower: string;
@@ -274,7 +277,7 @@ function tokenize(sql: string, engine: EngineKind): Token[] {
         i += 1;
       }
       if (!closed) throw new GuardParseError("SQL_UNTERMINATED_IDENTIFIER", "unterminated quoted identifier");
-      tokens.push({ type: "quoted", value, lower: value.toLowerCase() });
+      tokens.push({ type: "quoted", quote, value, lower: value.toLowerCase() });
       continue;
     }
 
@@ -391,8 +394,41 @@ function unquoteTableRef(ref: string): { scope: string | null; name: string } {
 
 // A tableList alone cannot distinguish CTEs from unqualified tables or a failed parse.
 // Require an explicit, exact database/schema for every physical relation in scoped mode.
+const externalFunctions = new Set((
+  "count sum avg min max bool_and bool_or every stddev stddev_pop stddev_samp variance var_pop var_samp " +
+  "abs ceil ceiling floor round trunc truncate mod power pow sqrt sign exp ln log log10 greatest least " +
+  "nullif coalesce if ifnull nvl lower upper left right length char_length character_length trim ltrim rtrim " +
+  "substr substring concat concat_ws replace split_part strpos position reverse regexp_replace " +
+  "date date_add date_sub date_diff datediff timestampdiff timestampadd date_format date_part date_trunc " +
+  "date_bin to_char to_date to_timestamp extract year quarter month week day dayofmonth dayofweek " +
+  "hour minute second now curdate current_date current_timestamp from_unixtime unix_timestamp " +
+  "json_extract json_unquote get_json_string json_extract_scalar jsonb_extract_path_text json_extract_path_text " +
+  "row_number rank dense_rank lag lead first_value last_value nth_value ntile percent_rank cume_dist " +
+  "array_agg string_agg group_concat approx_count_distinct count_distinct count_if percentile_cont percentile_disc"
+).split(" "));
+
 function withinSelection(sql: string, options: GuardOptions, tokens: Token[]): boolean {
   const allowed = new Set(options.allowedScopes);
+  let sources = 0;
+  if (options.external) {
+    // Keep the accepted dialect unambiguous across server quoting and comment modes.
+    if (sql.length > 16_384 || tokens.length > 2400 || /\/\*|--|#|\\|\$|\x00|[\u202a-\u202e\u2066-\u2069]/.test(sql)) return false;
+    let depth = 0;
+    for (const [i, t] of tokens.entries()) {
+      if (t.type === "punct") {
+        if (t.value === "(" && ++depth > 64) return false;
+        if (t.value === ")" && --depth < 0) return false;
+        if (t.value === "@") return false;
+      }
+      if (t.type === "quoted" && (tokens[i + 1]?.value === "(" ||
+          (options.engine !== "postgres" && t.quote !== "`"))) return false;
+      if (options.engine === "postgres" && (t.type === "quoted" || t.type === "word") &&
+          Buffer.byteLength(t.value) > 63) return false;
+      if (t.type === "word" && /^(?:operator|session_user|current_user|current_role|system_user|user|current_schema|current_catalog|collate|lateral|recursive)$/i.test(t.value))
+        return false;
+    }
+    if (depth !== 0) return false;
+  }
   if (/\/\*(!|M!)/i.test(sql) || tokens.some(t => t.type === "word" && ["table", "into", "only"].includes(t.lower))) return false;
   // The parser strips quoting. Do not confuse an unquoted PostgreSQL identifier
   // folded to lower case with a distinct mixed-case quoted name in the same query.
@@ -406,12 +442,24 @@ function withinSelection(sql: string, options: GuardOptions, tokens: Token[]): b
       if (!value || typeof value !== "object") return true;
       if (Array.isArray(value)) return value.every(item => visit(item, inherited));
       const node = value as Record<string, any>;
+      if (options.external) {
+        if (["var", "param", "assign", "variable", "user_variable"].includes(node.type)) return false;
+        if (node.type === "function" || node.type === "aggr_func" || node.type === "window_func") {
+          const name = typeof node.name === "string" ? node.name :
+            !node.name?.schema && node.name?.name?.length === 1 && node.name.name[0]?.value;
+          if (typeof name !== "string" || !externalFunctions.has(name.toLowerCase())) return false;
+        }
+        if (node.type === "cast" && (!Array.isArray(node.target) || node.target.some((t: any) =>
+            !/^(?:int|integer|smallint|bigint|float|float4|float8|double|double precision|real|bool|boolean|numeric|decimal|signed|unsigned|char|varchar|text|string|date|time|datetime|timestamp|timestamptz|json|jsonb)$/i.test(t.dataType)))) return false;
+      }
       if (node.type === "function" && node.name?.schema &&
           (!allowed.has(node.name.schema.value) || !unambiguous(node.name.schema.value))) return false;
       if (node.type !== "select") return Object.values(node).every(child => visit(child, inherited));
       const aliases = new Set(inherited);
       for (const cte of node.with ?? []) {
         if (!visit(cte.stmt, aliases) || typeof cte.name?.value !== "string") return false;
+        // Only simple, distinct CTE names may shadow a physical table.
+        if (options.external && (!/^[a-z_][a-z0-9_]{0,62}$/.test(cte.name.value) || aliases.has(cte.name.value))) return false;
         aliases.add(cte.name.value);
       }
       for (const source of node.from ?? []) {
@@ -419,12 +467,17 @@ function withinSelection(sql: string, options: GuardOptions, tokens: Token[]): b
         if (source.table) {
           if (!source.db) {
             if (!aliases.has(source.table) || !unambiguous(source.table)) return false;
-          } else if (!allowed.has(source.db) || !unambiguous(source.db)) return false;
+          } else {
+            if (!allowed.has(source.db) || !unambiguous(source.db)) return false;
+            if (options.external && (typeof source.table !== "string" || !unambiguous(source.table) ||
+                !options.external.allows(source.db, source.table))) return false;
+            sources++;
+          }
         } else if (!source.expr?.ast || source.expr.ast.type !== "select") return false;
       }
       return Object.entries(node).every(([key, child]) => key === "with" || visit(child, aliases));
     };
-    return visit(statements[0], new Set());
+    return visit(statements[0], new Set()) && (!options.external || sources > 0);
   } catch {
     return false;
   }
@@ -521,7 +574,7 @@ export function guardSql(sql: string, options: GuardOptions): GuardResult {
     }
   }
 
-  if (options.restricted && (kind !== "select" || !withinSelection(trimmed, options, tokens)))
+  if ((options.restricted || options.external) && (kind !== "select" || !withinSelection(trimmed, options, tokens)))
     return { ...result, code: "SQL_SCOPE_VIOLATION", reason: "已限制分析范围。请使用指定库或 Schema 下的全限定表名，仅执行可解析的 SELECT 查询。" };
   const parsedTables = options.savedQuery ? parseSavedQuery(options.engine, trimmed) : parseTables(options.engine, trimmed);
   const tables = parsedTables ?? [];

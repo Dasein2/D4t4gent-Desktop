@@ -3,10 +3,22 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import express from "express";
+import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { SELECTABLE_MODEL_APIS } from "../agent/model-apis.js";
 
 const actions = ["hide", "minimize", "maximize", "drag", "quit", "restore", "locations"];
+const windowSpec = z.object({
+  kind: z.enum(["analysis", "table", "query"]),
+  sessionId: z.string().min(1).max(160).optional(),
+  name: z.string().max(512).optional(), schema: z.string().max(512).optional(),
+  sql: z.string().max(100_000).optional(),
+  offset: z.number().int().min(0).max(100_000_000).optional(),
+  previousOffsets: z.array(z.number().int().min(0).max(100_000_000)).max(256).optional(),
+  limit: z.number().int().min(1).max(2000).optional(),
+  filters: z.array(z.object({ column: z.string(), op: z.string(), value: z.string() }).strict()).max(12).optional(),
+  sort: z.array(z.object({ column: z.string(), direction: z.enum(["asc", "desc"]) }).strict()).max(6).optional(),
+}).strict();
 const assets = ["desktop.js", "desktop.css"] as const;
 const preference = /^data-agent-(?:desktop-intro-v1|theme|context-collapsed|assets-collapsed|asset-groups-v1|rail-widths|model-prefs|pinned-(?:session-ids|group-keys|groups))$/;
 
@@ -70,9 +82,40 @@ export async function createDesktopApp(config: AppConfig, windowAction: (name: s
     res.status(204).end();
     windowAction(action);
   });
+  // One-time in-memory handoff. Only an opaque, host-generated ID goes over the native pipe.
+  const pending = new Map<string, { spec: z.infer<typeof windowSpec>; opened: () => void }>();
+  shell.post("/desktop/windows", express.json({ limit: "512kb", inflate: false }), (req, res) => {
+    const spec = windowSpec.safeParse(req.body);
+    if (!spec.success) return void res.status(400).end();
+    if (pending.size >= 8) return void res.status(429).end();
+    const id = crypto.randomUUID().replaceAll("-", "");
+    const timer = setTimeout(() => { pending.delete(id); res.status(503).end(); }, 12_000);
+    timer.unref();
+    pending.set(id, { spec: spec.data, opened: () => { clearTimeout(timer); res.status(204).end(); } });
+    res.once("close", () => { clearTimeout(timer); pending.delete(id); });
+    windowAction("open:" + id);
+  });
+  shell.get("/desktop/windows/:id", (req, res) => {
+    const entry = pending.get(req.params.id);
+    if (!entry) return void res.status(404).end();
+    pending.delete(req.params.id);
+    res.json(entry.spec);
+    entry.opened();
+  });
+  shell.post("/desktop/windows/:id/:action", (req, res) => {
+    const { id, action } = req.params;
+    if ((id === "main" || /^[0-9a-f]{32}$/.test(id)) && ["dirty", "clean"].includes(action)) {
+      windowAction(action + ":" + id);
+      return void res.status(204).end();
+    }
+    if (!/^[0-9a-f]{32}$/.test(id) || !["drag", "maximize", "minimize", "close"].includes(action))
+      return void res.status(404).end();
+    res.status(204).end();
+    windowAction(action + ":" + id);
+  });
   const index = (await readFile(new URL("index.html", webRoot), "utf8"))
     .replace('<html lang="zh-CN">', '<html lang="zh-CN" data-desktop>')
-    .replace("</head>", '<link rel="stylesheet" href="/desktop.css"><script src="/desktop.js"></script></head>')
+    .replace("</head>", '<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/desktop-workspace.css"><link rel="stylesheet" href="/desktop-mcp.css"><script src="/desktop.js"></script></head>')
     .replace("D4t4gent Console", "D4t4gent")
     .replace(/<script type="module">/g, '<script type="module" nonce="D4_NONCE">');
   shell.get("/", (_req, res) => {

@@ -2,6 +2,22 @@ use super::*;
 use std::{fs, time::Duration};
 
 #[test]
+fn workspace_labels_only_accept_host_generated_ids() {
+    assert!(valid_window_id("0123456789abcdef0123456789abcdef"));
+    for id in [
+        "",
+        "main",
+        "tray",
+        "setup",
+        "ABCDEF0123456789abcdef0123456789",
+        "1234567890abcdef1234567890abcde'",
+        "../main",
+    ] {
+        assert!(!valid_window_id(id));
+    }
+}
+
+#[test]
 fn tray_theme_accepts_only_known_values() {
     let dir = env::temp_dir().join(runtime::secret().unwrap());
     fs::create_dir_all(&dir).unwrap();
@@ -43,6 +59,16 @@ fn tray_webview() {
                     .visible(false)
                     .decorations(false)
                     .build()?;
+            TrayIconBuilder::with_id("workbench")
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip(notifications::TRAY_TITLE)
+                .build(app)?;
+            let focus = app.handle().clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::Focused(true) = event {
+                    notifications::clear_attention(&focus);
+                }
+            });
             let handle = app.handle().clone();
             thread::spawn(move || {
                 let manual = env::var_os("D4_TEST_TRAY_MANUAL").is_some();
@@ -58,6 +84,17 @@ fn tray_webview() {
                         return None;
                     }
                     println!("PASS left-click restore and hide");
+                    let ui = handle.clone();
+                    handle.run_on_main_thread(move || {
+                        notifications::mark_unread(&ui);
+                        notifications::mark_unread(&ui);
+                    }).ok()?;
+                    thread::sleep(Duration::from_millis(350));
+                    let unread = || handle.state::<Desktop>().unread.load(Ordering::Relaxed);
+                    if unread() != 2 || window.is_visible().ok()? {
+                        return None;
+                    }
+                    println!("PASS two background reminders without stealing focus");
                     let area = window.current_monitor().ok()??;
                     let area = area.work_area();
                     let x = f64::from(area.position.x) + f64::from(area.size.width) - 12.;
@@ -106,7 +143,7 @@ fn tray_webview() {
                             }
                             for _ in 0..if manual { 1200 } else { 50 } {
                                 thread::sleep(Duration::from_millis(100));
-                                if window.is_visible().ok()? && !menu.is_visible().ok()? {
+                                if window.is_visible().ok()? && !menu.is_visible().ok()? && unread() == 0 {
                                     restored = true;
                                     break;
                                 }
@@ -114,7 +151,7 @@ fn tray_webview() {
                             if !restored {
                                 return None;
                             }
-                            println!("PASS popup button restored workbench and closed menu");
+                            println!("PASS popup button restored workbench, cleared badges and closed menu");
                             restored_flag.store(true, Ordering::Release);
                             command(&handle, "hide");
                             thread::sleep(Duration::from_millis(300));

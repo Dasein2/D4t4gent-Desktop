@@ -9,6 +9,7 @@ import { CATALOG_TABLE_KINDS } from "../db/engines/base.js";
 import { ENGINE_IDS, describeEngine, getProfile } from "../db/engines/profiles.js";
 import { AppError, isAppError } from "../errors.js";
 import { AnalysisService, callerKey } from "../agent/service.js";
+import type { TaskStatus } from "../agent/runtime.js";
 import { SaveProfileRequest } from "../db/profiles-store.js";
 import { ModelPatch } from "../agent/model-settings.js";
 import { THINKING_LEVELS } from "../config.js";
@@ -113,7 +114,11 @@ function parseSseCursor(req: Request): number {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
-export async function createHttpApp(service: AnalysisService, options: { desktop?: boolean } = {}): Promise<express.Express> {
+export async function createHttpApp(service: AnalysisService, options: {
+  desktop?: boolean;
+  mcp?: import("../desktop/mcp/host.js").DesktopMcp;
+  onTaskFinished?: (status: TaskStatus) => void;
+} = {}): Promise<express.Express> {
   const app = express();
   const config = service.config;
   if (options.desktop && (!config.apiToken || !config.profileSecretKey || service.accounts || config.host !== "127.0.0.1")) {
@@ -233,6 +238,14 @@ export async function createHttpApp(service: AnalysisService, options: { desktop
     }
   });
   app.use("/v1", express.json({ limit: "2mb" }));
+  if (options.desktop) {
+    const { installWorkbench } = await import("../desktop/workbench.js");
+    installWorkbench(app, service, config, ownerOf);
+    if (options.mcp) options.mcp.install(app, ownerOf);
+    else app.use("/v1/desktop/mcp", () => {
+      throw new AppError("SESSION_UNAVAILABLE", "无法初始化本机 MCP 授权。请检查工作台数据目录和当前 Windows 账号。");
+    });
+  }
   app.use("/v1/assets", userAssetsRouter(service, config));
   app.get("/v1/profiles", (req, res) => {
     const owner = ownerOf(req);
@@ -627,6 +640,16 @@ export async function createHttpApp(service: AnalysisService, options: { desktop
       ? await prepareAttachments(req.body?.attachments, session.imageInput, config, session.id) : undefined;
     assertUploadTarget?.();
     const task = session.submit(goal, { maxTurns, context, uploads });
+    // Subscribe once per submission, independently of WebView visibility and SSE replays.
+    const notify = options.onTaskFinished;
+    if (options.desktop && notify) {
+      const unsubscribe = service.watchTask(task.id, session.ownerKey, event => {
+        if (event.type !== "task_finished") return;
+        // watchTask can synchronously deliver a task that has already finished.
+        queueMicrotask(() => unsubscribe());
+        notify(task.status);
+      });
+    }
     res.status(202).json({ task, events_url: `/v1/tasks/${task.id}/events` });
   }
 

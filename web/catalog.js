@@ -81,6 +81,11 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
   const copy = button("复制完整表名"), ask = button("针对这张表提问", "primary");
   const drawOne = button("查看关系图");
   actions.append(copy, ask, drawOne);
+  const browse = button("查看数据", "primary"), newSql = button("在 SQL 中打开");
+  if (window.d4Desktop) {
+    actions.prepend(browse, newSql);
+    ask.className = "ghost";
+  }
   const detailStatus = make("p", "catalog-status");
   detailStatus.setAttribute("role", "status");
   const detailTabs = make("div", "catalog-detail-tabs");
@@ -187,6 +192,17 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
       }
     }
     row.append(glyph, labels);
+    if (window.d4Desktop && object.kind !== "sequence") {
+      const openData = event => {
+        if (picking || !ready || !window.d4Desktop.workspace) return;
+        event.preventDefault();
+        closeObject(false);
+        window.d4Desktop.workspace.table(object, event.shiftKey);
+      };
+      row.title += " · 双击查看数据，Shift + 双击在独立窗口打开";
+      row.ondblclick = openData;
+      row.onkeydown = event => { if (event.key === "F4" || event.key === "Enter") openData(event); };
+    }
     row.onclick = () => {
       if (!picking) return openObject(object, row, fromSearch && object.match === "column" ? query : "");
       if (object.kind === "sequence") return;
@@ -503,6 +519,9 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
     detailTabs.replaceChildren();
     detailBody.replaceChildren(make("p", "catalog-detail-empty", "读取对象详情…"));
     ask.disabled = !ready || object.kind === "sequence";
+    browse.disabled = newSql.disabled = ask.disabled;
+    browse.onclick = event => { closeObject(false); window.d4Desktop.workspace.table(object, event.shiftKey); };
+    newSql.onclick = () => { closeObject(false); window.d4Desktop.workspace.sql("SELECT * FROM " + fullName + "\nLIMIT 100;"); };
     drawOne.hidden = !canDraw() || object.kind === "sequence";
     drawOne.onclick = () => {
       closeObject(false);

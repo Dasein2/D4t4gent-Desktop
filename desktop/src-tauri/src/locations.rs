@@ -335,6 +335,7 @@ pub fn export_path(dir: &Path, proposed: &Path) -> Option<PathBuf> {
                 | "pdf"
                 | "md"
                 | "txt"
+                | "sql"
                 | "zip"
                 | "webp"
                 | "tsv"
@@ -501,6 +502,10 @@ mod tests {
         fs::write(target, b"keep").unwrap();
         assert_eq!(export_path(&dir, file).unwrap(), dir.join("报表 (1).csv"));
         assert!(export_path(&dir, Path::new("unsafe.exe")).is_none());
+        assert_eq!(
+            export_path(&dir, Path::new("查询 1.sql")),
+            Some(dir.join("查询 1.sql"))
+        );
         assert!(export_path(&dir, Path::new("bad:stream.txt")).is_none());
     }
 }

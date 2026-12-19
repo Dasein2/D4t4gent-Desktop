@@ -45,6 +45,8 @@ export interface ObjectFilter {
   schema?: string;
   /** Apply the session allowlist before sorting and paginating. */
   scopes?: string[];
+  /** Internal allowlist of (schema, table) pairs. Never form a Cartesian product. */
+  relations?: { schema: string; name: string }[];
   kinds?: Array<"table" | "view" | "materialized_view" | "foreign_table" | "sequence">;
   limit: number;
   offset?: number;
@@ -86,6 +88,20 @@ export function catalogMatch(filter: ObjectFilter, name: string, schema: string,
 
 export function catalogLimit(filter: ObjectFilter): string {
   return `LIMIT ${Math.max(1, Math.min(2_000, Math.trunc(filter.limit)))} OFFSET ${Math.max(0, Math.trunc(filter.offset ?? 0))}`;
+}
+
+/** The two field expressions are fixed by the driver. Values use that driver's quoting. */
+export function catalogRelations(filter: ObjectFilter, schema: string, name: string, literal: (s: string) => string) {
+  if (!filter.relations) return "";
+  if (!filter.relations.length) return "AND 1=0";
+  const groups = new Map<string, string[]>();
+  for (const t of filter.relations) {
+    if (!groups.has(t.schema)) groups.set(t.schema, []);
+    groups.get(t.schema)!.push(literal(t.name));
+  }
+  const clauses = Array.from(groups, ([scope, names]) =>
+    `(${schema} = ${literal(scope)} AND ${name} IN (${names.join(",")}))`);
+  return `AND (${clauses.join(" OR ")})`;
 }
 
 export interface DatasetObject {

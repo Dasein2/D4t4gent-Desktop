@@ -199,6 +199,7 @@ function selectTrigger(select) {
 }
 
 function enhance(control) {
+  if (control.hasAttribute("data-db-native")) return;
   if (enhanced.has(control) || control.multiple || (control.size > 1 && control.tagName === "SELECT")) return;
   const editable = control.tagName === "INPUT";
   const list = editable ? control.list : control;

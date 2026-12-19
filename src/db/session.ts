@@ -105,6 +105,8 @@ export class DbSession {
   private readonly queryCache = new Map<string, { id: string; at: number }>();
   /** Tracks the in-flight statement so cancel() can classify it instead of reporting success. */
   private activeQuery?: { controller: AbortController; cancelled: boolean };
+  private inspector?: Promise<DbSession>;
+  private readonly stopInspector = new AbortController();
   private closed = false;
   private cancellation?: Promise<boolean>;
   private lastUsedAt = new Date();
@@ -118,6 +120,7 @@ export class DbSession {
     private readonly results: ResultStore,
     readonly shared?: SharedConnectionAccess,
     readonly createdAt = new Date(),
+    private readonly isolatedRead = false,
   ) {
     this.auditFile = join(app.dataDir, "audit", `${id}.ndjson`);
     this.registryFile = join(app.dataDir, "sessions", `${id}.datasets.json`);
@@ -129,13 +132,19 @@ export class DbSession {
     results: ResultStore;
     sessionId?: string;
     shared?: SharedConnectionAccess;
+    /** Short-lived, verified read-only source. Its caller owns authorization and the audit log. */
+    isolatedRead?: boolean;
   }): Promise<DbSession> {
+    if (options.isolatedRead && (options.config.workspace || options.config.allowWeakReadOnly || !options.config.analysisScopes?.length))
+      throw new AppError("FORBIDDEN", "受限查询需要明确的只读范围。");
     const session = new DbSession(
       options.sessionId ?? `sess_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
       options.config,
       options.app,
       options.results,
       options.shared,
+      new Date(),
+      options.isolatedRead,
     );
     await mkdir(join(options.app.dataDir, "audit"), { recursive: true });
     await mkdir(join(options.app.dataDir, "sessions"), { recursive: true });
@@ -146,7 +155,7 @@ export class DbSession {
       await session.engine?.close().catch(() => undefined);
       throw session.publicSourceError(error);
     }
-    session.startKeepalive();
+    if (!session.isolatedRead) session.startKeepalive();
     return session;
   }
 
@@ -167,7 +176,11 @@ export class DbSession {
 
     const settings = analysisOptions(this.app);
     this.metadataCache = new TtlCache(settings.metadataTtlMs);
-    this.metadataPool = new MetadataPool(settings.metadataConcurrency, async () => {
+    // Use the same verified connection for metadata and SELECT on a transient external call.
+    if (this.isolatedRead) {
+      if (!this.engine.assertReadOnlyAccount) throw new AppError("READONLY_UNVERIFIED", "无法验证只读账号。");
+      await this.engine.assertReadOnlyAccount();
+    } else this.metadataPool = new MetadataPool(settings.metadataConcurrency, async () => {
       const engine = createEngine(
         { ...this.config, workspace: undefined },
         { allowPrivateNetwork: this.app.allowPrivateNetwork, applicationName: `data-agent/${this.id}/metadata`, metadataOnly: true },
@@ -239,6 +252,7 @@ export class DbSession {
       },
     };
 
+    if (this.isolatedRead) return;
     await this.loadRegistry().catch(() => undefined);
     await this.audit({
       action: "session_open",
@@ -376,12 +390,99 @@ export class DbSession {
     return next;
   }
 
-  validateSavedQuery(sql: string): void {
+  validateSavedQuery(sql: string): GuardResult {
     this.assertSourceAvailable();
     const result = guardSql(sql, { engine: this.config.engine, allowedScopes: this.allowedScopes,
       workspace: this.capabilities.workspaceName, restricted: !!this.config.analysisScopes, savedQuery: true });
     if (!result.ok) throw new AppError("INVALID_INPUT", result.reason ?? "SQL 不符合只读规则。",
       { code: result.code, reason: result.reason });
+    return result;
+  }
+
+  /** One lazy, separately guarded read-only connection per live parent, shared by all
+   * its desktop windows. Cancelling an analysis must never kill a manual statement. */
+  async readPage(sql: string, requested: number, signal: AbortSignal) {
+    if (!Number.isSafeInteger(requested) || requested < 1 || requested > 2001)
+      throw new AppError("INVALID_INPUT", "无效的预览行数。");
+    if (signal.aborted) throw new AppError("QUERY_CANCELLED", "已停止查询。");
+    // Check the parent's original scope even if new schemas appeared since its handshake.
+    this.validateSavedQuery(sql);
+    if (this.isolatedRead) return this.previewRows(sql, requested, signal);
+    this.touch();
+    this.inspector ??= DbSession.open({
+      config: { ...this.config, workspace: undefined }, app: this.app, results: this.results,
+      sessionId: this.id + "_desktop", shared: this.shared,
+    }).catch(error => { this.inspector = undefined; throw error; });
+    const inspector = await this.inspector;
+    this.assertSourceAvailable();
+    const result = await inspector.previewRows(sql, requested, AbortSignal.any([signal, this.stopInspector.signal]));
+    this.assertSourceAvailable();
+    return result;
+  }
+
+  /** Bounded, transient sink. Rows never enter the agent result registry or its cache. */
+  private async previewRows(sql: string, requested: number, signal: AbortSignal) {
+    if (this.pendingSource >= 8) throw new AppError("SESSION_BUSY", "当前连接有多个请求在等待，请稍后重试。");
+    return this.run(async () => {
+      if (signal.aborted) throw new AppError("QUERY_CANCELLED", "已停止查询。");
+      const guard = this.validateSavedQuery(sql);
+      const settings = analysisOptions(this.app);
+      const warnings = [...guard.warnings];
+      const maxRows = Math.min(requested, this.app.budgets.maxResultRows);
+      const maxBytes = Math.min(4 * 1024 * 1024, this.app.budgets.maxResultBytes, settings.maxSessionBytes);
+      const timeoutMs = this.queryTimeoutMs();
+      try {
+        if (guard.kind === "select" && settings.preflight !== "off") {
+          const estimate = await this.preflightDirect(sql, signal, false);
+          if (estimate.blocked && settings.preflight === "enforce")
+            throw new AppError("QUERY_COST_EXCEEDED", "预计扫描量超出限制，请缩小分区或增加筛选条件。");
+          if (estimate.blocked || !estimate.supported) warnings.push(...estimate.warnings);
+        }
+        if (signal.aborted) throw new AppError("QUERY_CANCELLED", "已停止查询。");
+        this.assertSourceAvailable();
+        this.assertQueryBudget();
+        this.queryCount++;
+        const rows: unknown[][] = [];
+        let bytes = 0, full = false;
+        let mask: ReturnType<typeof rowMasker> | undefined;
+        const stats = await this.measure(guard.kind === "select" ? "source_select" : "metadata", () =>
+          this.interruptible(timeoutMs, signal, "Query", (inner) => this.engine.query(sql,
+            { timeoutMs, maxRows, maxBytes, maxCellChars: 8000, signal: inner }, {
+              onColumns: columns => { mask = rowMasker(columns, settings.masking, this.id); },
+              onRow: row => {
+                if (!mask) throw new AppError("INTERNAL_ERROR", "缺少结果列信息。");
+                if (full) return;
+                const masked = mask(row);
+                const size = Buffer.byteLength(JSON.stringify(masked)) + 1;
+                if (bytes + size > maxBytes) { full = true; return; }
+                bytes += size;
+                rows.push(masked);
+              },
+            })));
+        this.assertSourceAvailable();
+        if (signal.aborted) throw new AppError("QUERY_CANCELLED", "已停止查询。");
+        const truncated = full ? "bytes" : stats.truncated;
+        if (truncated === "bytes" && !rows.length)
+          throw new AppError("RESULT_ROW_LIMIT", "单行超过预览大小上限，请在 SQL 中选择更少的列。");
+        await this.audit({ action: "desktop_read", outcome: "ok", rows: rows.length, bytes, truncated,
+          duration_ms: stats.durationMs });
+        const columns = stats.columns.map(c => settings.masking.some(r => r.column.toLowerCase() === c.name.toLowerCase())
+          ? { name: c.name, type: "text", masked: true } : c);
+        return { rows, columns, bytes, truncated, durationMs: stats.durationMs, warnings: [...warnings, ...stats.warnings],
+          queries: { used: this.queryCount, limit: this.app.budgets.maxQueries } };
+      } catch (error) {
+        const normalized = sourceError(error, this.unavailableReason);
+        await this.audit({ action: "desktop_read", outcome: signal.aborted ? "cancelled" : "error", code:normalized.code });
+        throw normalized;
+      }
+    });
+  }
+
+  /** A bounded cost estimate only. Never run ANALYZE or save a plan as a result. */
+  async estimateRead(sql: string, signal: AbortSignal) {
+    if (!this.isolatedRead || this.validateSavedQuery(sql).kind !== "select")
+      throw new AppError("FORBIDDEN", "仅支持已授权的只读查询估算。");
+    return this.run(() => this.preflightDirect(sql, signal, false));
   }
 
   private guard(sql: string, options?: { requireSelect?: boolean }): GuardResult {
@@ -1081,6 +1182,8 @@ export class DbSession {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.keepaliveTimer);
+    this.stopInspector.abort();
+    await this.inspector?.then(session => session.close(), () => undefined);
     await this.tail.catch(() => undefined);
     await this.metadataPool?.close();
     this.metadataCache?.clear();
@@ -1099,7 +1202,14 @@ export class DbSession {
       : this.run(() => measured(this.engine));
   }
 
-  private async planDirect(sql: string, timeoutMs: number, analyze = false, signal?: AbortSignal) {
+  private planDirect(sql: string, timeoutMs: number, analyze = false, signal?: AbortSignal) {
+    return this.interruptible(timeoutMs, signal, "Plan inspection", inner => this.engine.explain(
+      sql, { timeoutMs, maxRows: 10, maxBytes: 1_000_000, maxCellChars: 8000, signal: inner }, analyze,
+    ));
+  }
+
+  private async interruptible<T>(timeoutMs: number, signal: AbortSignal | undefined, label: string,
+    execute: (inner: AbortSignal) => Promise<T>) {
     const state = { controller: new AbortController(), cancelled: false };
     this.activeQuery = state;
     let timedOut = false;
@@ -1119,18 +1229,14 @@ export class DbSession {
       interrupt();
     }, timeoutMs);
     try {
-      if (signal?.aborted) throw new AppError("QUERY_CANCELLED", "Plan inspection cancelled");
-      const plan = await this.engine.explain(
-        sql,
-        { timeoutMs, maxRows: 10, maxBytes: 1_000_000, maxCellChars: 8000, signal: state.controller.signal },
-        analyze,
-      );
-      if (state.cancelled) throw new AppError("QUERY_CANCELLED", "Plan inspection cancelled");
-      if (timedOut) throw new AppError("QUERY_TIMEOUT", "Plan inspection timed out");
-      return plan;
+      if (signal?.aborted) throw new AppError("QUERY_CANCELLED", label + " cancelled");
+      const result = await execute(state.controller.signal);
+      if (state.cancelled) throw new AppError("QUERY_CANCELLED", label + " cancelled");
+      if (timedOut) throw new AppError("QUERY_TIMEOUT", label + " timed out");
+      return result;
     } catch (error) {
-      if (state.cancelled) throw new AppError("QUERY_CANCELLED", "Plan inspection cancelled");
-      if (timedOut) throw new AppError("QUERY_TIMEOUT", "Plan inspection timed out");
+      if (state.cancelled) throw new AppError("QUERY_CANCELLED", label + " cancelled");
+      if (timedOut) throw new AppError("QUERY_TIMEOUT", label + " timed out");
       throw error;
     } finally {
       clearTimeout(timer);
@@ -1141,7 +1247,7 @@ export class DbSession {
     }
   }
 
-  private async preflightDirect(sql: string, signal?: AbortSignal) {
+  private async preflightDirect(sql: string, signal?: AbortSignal, logSql = true) {
     const settings = analysisOptions(this.app);
     if (!this.capabilities.features?.explain)
       return {
@@ -1161,7 +1267,7 @@ export class DbSession {
       await this.audit({
         action: "query_preflight",
         outcome: blocked ? "denied" : "ok",
-        sql,
+        sql: logSql ? sql : undefined,
         detail: JSON.stringify({ estimated_scan_rows: plan.estimatedScanRows, estimated_cost: plan.estimatedCost }),
       });
       return {
@@ -1310,6 +1416,8 @@ export class DbSession {
   }
 
   private async audit(event: Omit<AuditEvent, "ts" | "session_id">): Promise<void> {
+    // The external entry records bounded receipts without SQL, filters or driver diagnostics.
+    if (this.isolatedRead) return;
     const line = `${JSON.stringify({ ts: new Date().toISOString(), session_id: this.id, ...event })}\n`;
     await appendFile(this.auditFile, line, "utf8").catch(() => undefined);
   }

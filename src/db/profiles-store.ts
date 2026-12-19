@@ -194,6 +194,14 @@ export class ProfileStore {
       ? ConnectionConfig.parse(this.readConnection(record)) : undefined);
   }
 
+  /** Opaque binding to the saved account connection. Each save uses a fresh IV, even if
+   * the original credentials are restored. Moving a profile to another group keeps it. */
+  connectionRevision(owner: string, id: string): string | undefined {
+    const record = this.profiles.find(profile => profile.owner === owner && profile.id === id);
+    return record && this.isAccount(record) && record.secret
+      ? createHash("sha256").update(record.secret).digest("hex") : undefined;
+  }
+
   /**
    * Stores a confirmed host key without touching the rest of the profile. Pinning is a separate
    * action from saving: it must not rewrite the connection or drop the encrypted credentials that

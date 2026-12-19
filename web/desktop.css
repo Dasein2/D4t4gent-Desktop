@@ -1,5 +1,17 @@
 /* Windows shell and first-run extensions to workbench.css */
 html[data-desktop] body {height:100dvh;overflow:hidden;background:var(--panel)}
+@media (min-width:761px) {
+  /* Focusing the search box before the first layout must not scroll the entire pane. */
+  html[data-desktop] #chat {overflow:clip}
+  #composer .model-popover {
+    left:var(--menu-left,0);
+    right:auto;
+    max-width:var(--menu-width,100vw);
+    max-height:min(560px,65dvh,var(--menu-height,65dvh));
+    overflow:auto;
+  }
+  #composer .model-picker-note {overflow-wrap:anywhere;max-height:min(110px,18dvh);overflow:auto;flex:none}
+}
 @media (forced-colors:none) {
   html[data-desktop] :is(dialog,.cx-body,#dSetup,#dOptions,.context-content,.mm-list,.d-wizard) {
     scrollbar-width:auto;

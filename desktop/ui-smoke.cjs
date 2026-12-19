@@ -62,6 +62,11 @@ console.log("PASS installer and storage controls, browse/cancel, reset, error re
 const dom=new JSDOM(read("index.html"),{url:"http://127.0.0.1:19915/",runScripts:"outside-only",virtualConsole:new VirtualConsole()});
 const w=dom.window,doc=w.document,$=id=>doc.getElementById(id);
 const calls=[];
+let layout;
+w.ResizeObserver=class {
+  constructor(callback){this.callback=callback}
+  observe(el){if(el===$("modelPopover"))layout=this.callback}
+};
 w.__d4Launch="test-only";
 w.fetch=async(p,o)=>{calls.push(p);return {ok:true,json:async()=>({})}};
 w.eval(read("desktop.js"));
@@ -105,6 +110,22 @@ $("dBack").click();assert.match($("dHeading").textContent,/已设置/);
 $("dNext").click();await $("dNext").onclick();
 assert.equal($("dSetup"),null);
 assert.equal(w.localStorage.getItem("data-agent-desktop-intro-v1"),"done");
+assert($("dMenuList").textContent.includes(require("../package.json").version));
+// Reproduce a wrapped reasoning chip on the left and a model chip near the right rail.
+$("chat").getBoundingClientRect=()=>({left:220,right:640,top:52,width:420});
+for(const [id,left,width,offset] of [["thinkingPopover",242,232,-12],["modelPopover",456,330,-156]]){
+  const menu=$(id);
+  menu.hidden=false;
+  menu.style.position="absolute";
+  menu.getBoundingClientRect=()=>({width});
+  menu.parentElement.getBoundingClientRect=()=>({left,right:left+124,top:410});
+  layout();
+  assert.equal(menu.style.getPropertyValue("--menu-left"),offset+"px");
+  assert.equal(menu.style.getPropertyValue("--menu-height"),"338px");
+  assert.equal(menu.style.getPropertyValue("--menu-width"),"400px");
+  menu.hidden=true;
+}
+console.log("PASS model and reasoning menus stay inside both sides of the chat pane");
 $("dClose").click();assert(calls.includes("/desktop/window/hide"));
 $("dMenu").click();assert(!$("dMenuList").hidden);
 $("dLocations").click();assert(calls.includes("/desktop/window/locations"));assert($("dMenuList").hidden);

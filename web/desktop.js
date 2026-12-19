@@ -2,7 +2,10 @@
 (() => {
   "use strict";
   const token = window.__d4Launch;
+  const child = window.__d4Window || "";
+  let workspace, mcp;
   delete window.__d4Launch;
+  delete window.__d4Window;
   const $ = id => document.getElementById(id);
   const root = document.documentElement;
   const headers = () => ({ authorization: "Bearer " + token });
@@ -15,11 +18,13 @@
     database: "M4 6c0-5 16-5 16 0S4 11 4 6v12c0 5 16 5 16 0V6M4 12c0 5 16 5 16 0",
     model: "M3 7h18M3 17h18M8 4v6m8 4v6",
     shield: "M12 3 4 6v6c0 4 4 8 8 9 4-1 8-5 8-9V6ZM8.5 12l2.5 2.5 4.5-5",
+    plug: "m14 6 4-4m0 8 4-4M8 12l5-7 6 6-7 5M5 11l8 8m-6-6-3 3a3 3 0 0 0 4 4l3-3m-7 3-2 2",
     steps: "M4 5h16v14H4ZM9 5v14m3-9h5m-5 4h3",
     down: "m6 9 6 6 6-6", copy: "M9 9h11v11H9ZM5 15H4V4h11v1",
   };
   const icon = name => `<svg class="d-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path[name]}"/></svg>`;
-  const action = name => fetch("/desktop/window/" + name, { method: "POST", headers: headers(), keepalive: true })
+  const action = name => fetch((child && ["minimize","maximize","drag","close"].includes(name)
+    ? "/desktop/windows/" + child + "/" : "/desktop/window/") + name, { method: "POST", headers: headers(), keepalive: true })
     .catch(() => toast("本地服务已暂停，请重新打开应用。"));
   const prefKey = /^data-agent-(?:desktop-|theme$|context-collapsed$|assets-collapsed$|asset-groups-|rail-widths$|model-prefs|pinned-)/;
   const prefs = token ? fetch("/desktop/preferences", { headers: headers() }).then(r => {
@@ -85,6 +90,30 @@
   const confirm = message => ask("confirm", message);
   const prompt = (message, value) => ask("prompt", message, value);
 
+  // A chip can wrap to either edge as the window or a sidebar changes width.
+  // Keep its menu inside the clipping chat pane without moving focus or the chip.
+  function fitModelMenus() {
+    const chat = $("chat"), composer = $("composer");
+    const menus = [$("modelPopover"), $("thinkingPopover")];
+    if (!window.ResizeObserver) return;
+    const observer = new ResizeObserver(() => {
+      for (const menu of menus) {
+        if (menu.hidden || getComputedStyle(menu).position !== "absolute") continue;
+        const bounds = chat.getBoundingClientRect();
+        const anchor = menu.parentElement.getBoundingClientRect();
+        const gap = 10;
+        menu.style.setProperty("--menu-width", Math.max(0, bounds.width - 2 * gap) + "px");
+        menu.style.setProperty("--menu-height", Math.max(0, anchor.top - bounds.top - 2 * gap) + "px");
+        const width = menu.getBoundingClientRect().width;
+        const target = menu.id === "thinkingPopover" ? anchor.right - width : anchor.left;
+        const left = Math.max(bounds.left + gap, Math.min(target, bounds.right - gap - width));
+        menu.style.setProperty("--menu-left", (left - anchor.left) + "px");
+      }
+    });
+    // A hidden menu becoming visible also triggers this observer before paint.
+    for (const el of [chat, composer, ...menus, ...$("analysisSettings").children]) observer.observe(el);
+  }
+
   function windowFrame(ctx) {
     const head = document.querySelector("body > header");
     const buttons = document.createElement("div");
@@ -97,8 +126,9 @@
     $("btnCommands").title = "命令面板 Ctrl + K";
     const menu = document.createElement("div");
     menu.id = "dMenuList"; menu.hidden = true;
-    menu.innerHTML = `<div class="d-version">D4t4gent <span>Windows · 0.1.1</span></div>
+    menu.innerHTML = `<div class="d-version">D4t4gent <span>Windows · 0.1.2</span></div>
       <button id="dGuide">${icon("steps")}设置向导</button>
+      <button id="dMcp">${icon("plug")}MCP 服务</button>
       <button id="dLocations">${icon("folder")}存储位置</button>
       <button id="dTray">${icon("down")}收起到托盘</button>
       <button id="dQuit">${icon("quit")}退出应用</button>`;
@@ -123,9 +153,21 @@
     $("dMin").onclick = () => action("minimize");
     $("dMax").onclick = () => action("maximize");
     $("dClose").onclick = $("dTray").onclick = () => action("hide");
+    if (child) {
+      $("dTray").hidden = $("dQuit").hidden = true;
+      $("dClose").title = "关闭此窗口";
+      $("dClose").setAttribute("aria-label", "关闭此窗口");
+      $("dClose").onclick = async () => {
+        if (workspace?.dirty() && !await confirm("放弃此窗口尚未保存的 SQL 草稿并关闭窗口？")) return;
+        await action("close");
+      };
+      window.addEventListener("d4-request-close", () => $("dClose").click());
+    }
     $("dGuide").onclick = () => void setup(ctx);
+    $("dMcp").onclick = () => openMcp();
     $("dLocations").onclick = () => action("locations");
     $("dQuit").onclick = async () => {
+      await workspace?.flushDraftState();
       if (ctx.state.taskId && !await confirm("退出应用将停止正在进行的分析。仍要退出吗？")) return;
       await persist(); await action("quit");
     };
@@ -436,7 +478,7 @@
     }
     for (const [k,v] of Object.entries(values)) if (prefKey.test(k)) localStorage.setItem(k,v);
     root.classList.toggle("dark",localStorage.getItem("data-agent-theme")==="dark");
-    windowFrame(ctx); editMenu();
+    windowFrame(ctx); editMenu(); fitModelMenus();
     document.title = "D4t4gent";
     // Only write on preference changes, never on a background polling timer.
     const set = Storage.prototype.setItem, remove = Storage.prototype.removeItem;
@@ -447,9 +489,18 @@
         return result;
       };
     }
-    if (localStorage.getItem(doneKey)!=="done") await setup(ctx);
+    if (!child && localStorage.getItem(doneKey)!=="done") await setup(ctx);
+    if (ctx.openSession) {
+      const { createWorkspace } = await import("/desktop-workspace.js");
+      workspace = createWorkspace(ctx, { toast, confirm, child });
+      mcp = import("/desktop-mcp.js").then(({ createMcp }) => createMcp(ctx, { confirm, headers, child }));
+      void mcp.catch(() => toast("MCP 设置加载失败，请重新打开桌面应用。"));
+      if (ctx.state.sessionId && ctx.state.session) workspace.analysis(ctx.state.session);
+      if (child) void workspace.restore(child);
+    }
     root.classList.add("d-ready");
     return true;
   }
-  window.d4Desktop = Object.freeze({headers, start, confirm, prompt, toast, providerLabel});
+  const openMcp = id => { void mcp?.then(p => p.open(id)).catch(() => toast("无法打开 MCP 设置。")); };
+  window.d4Desktop = Object.freeze({headers, start, confirm, prompt, toast, providerLabel, openMcp, get workspace() { return workspace; }});
 })();

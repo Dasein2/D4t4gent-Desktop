@@ -6,6 +6,8 @@ The [MIT license](LICENSE) applies to original D4t4gent Desktop code. Third-part
 | --- | --- |
 | Node.js | The Windows package includes the corresponding Node.js license in the runtime directory. See [Node.js](https://github.com/nodejs/node). |
 | Pi SDK | [Pi](https://github.com/earendil-works/pi) by Mario Zechner and contributors, MIT. |
+| MCP TypeScript SDK | [Model Context Protocol TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk), Apache-2.0. |
+| SQL editor | [CodeMirror](https://codemirror.net/), [Lezer](https://lezer.codemirror.net/) and [SQL Formatter](https://github.com/sql-formatter-org/sql-formatter), MIT. |
 | Apache ECharts | [Apache license](web/vendor/ECHARTS-LICENSE), [notice](web/vendor/ECHARTS-NOTICE) and [D3 notice](web/vendor/licenses/LICENSE-d3). |
 | Database icons | [Source and license](web/brand/database-icons-LICENSE.txt). The names and marks belong to their respective owners. |
 | Archify | [License](vendor/archify/LICENSE), [notice](vendor/archify/NOTICE), [historical grants](vendor/archify/LICENSE-MIT) and [third-party notices](vendor/archify/THIRD_PARTY_NOTICES.md). |

@@ -1442,7 +1442,8 @@ async function initAccount() {
       $("profileStorageHint").textContent = "凭据加密保存在此电脑。也可以选择「仅连接，不保存」。";
       $("accountGate").hidden = true;
       delete document.body.dataset.authLocked;
-      if (await window.d4Desktop.start({ api, loadModel, loadChannels, openConnectionEditor, state })) loadConsole();
+      if (await window.d4Desktop.start({ api, loadModel, loadChannels, openConnectionEditor, state,
+        openSession, createSessionFromProfile, setMobilePanel, forgetSession, loadHistory })) loadConsole();
       return;
     }
     const data = await checkAccount();
@@ -1871,6 +1872,8 @@ async function createSessionFromProfile(profile, chooseContexts = false) {
       if (!state.sessions.some((item) => item.session_id === entry.session_id)) state.sessions.unshift(entry);
       showSession(entry, []);
       $("goal").focus();
+      void loadHistory();
+      return entry;
     }
     void loadHistory();
   } catch (error) {
@@ -2587,6 +2590,7 @@ function setConnectionBadge(session) {
 
 function applySession(session) {
   state.session = session;
+  globalThis.d4Desktop?.workspace?.update(session);
   state.title = session.title || null;
   state.sessionReady = session.status === "ready";
   setConnectionBadge(session);
@@ -2724,6 +2728,7 @@ $("btnClose").onclick = async () => {
   button.disabled = true;
   try {
     await api("/v1/sessions/" + id, { method: "DELETE" });
+    globalThis.d4Desktop?.workspace?.disconnect(id);
     if (state.sessionId === id && !pendingSessionId) await openSession(id);
     void loadHistory();
   } catch (error) {
@@ -4349,30 +4354,37 @@ async function renameHistorySession(id, newTitle) {
   await loadHistory();
 }
 
+function forgetSession(id) {
+  state.sessions = state.sessions.filter(item => item.session_id !== id);
+  if (pendingSessionId === id) {
+    sessionViewVersion++;
+    pendingSessionId = null;
+    composer.update();
+  }
+  if (state.sessionId === id) {
+    clearTranscript();
+    state.sessionId = null;
+    state.session = null;
+    state.sessionReady = false;
+    composer.sessionChanged();
+    state.hasConversation = false;
+    $("btnSend").disabled = $("btnRefresh").disabled = true;
+    $("btnReconnect").hidden = $("btnResumeModel").hidden = $("btnClose").hidden = true;
+    $("sessionInfo").innerHTML = '<span class="k">当前状态</span><span>等待建立连接</span>';
+    setConnectionBadge(null);
+    renderWelcome();
+    clearTitleState();
+  }
+  composer.discardDraft(id);
+}
+
 async function deleteHistorySession(session) {
   const id = session.session_id;
   if (!await (window.d4Desktop ?? window).confirm("删除会话「" + sessionTitle(session) + "」？对话、查询结果和图表将被删除，无法恢复。")) return;
   try {
     await api("/v1/sessions/" + id + "?purge=true", { method: "DELETE" });
-    if (pendingSessionId === id) {
-      sessionViewVersion++;
-      pendingSessionId = null;
-      composer.update();
-    }
-    if (state.sessionId === id) {
-      clearTranscript();
-      state.sessionId = null;
-      state.sessionReady = false;
-      composer.sessionChanged();
-      state.hasConversation = false;
-      $("btnSend").disabled = $("btnRefresh").disabled = true;
-      $("btnReconnect").hidden = $("btnResumeModel").hidden = $("btnClose").hidden = true;
-      $("sessionInfo").innerHTML = '<span class="k">当前状态</span><span>等待建立连接</span>';
-      setConnectionBadge(null);
-      renderWelcome();
-      clearTitleState();
-    }
-    composer.discardDraft(id);
+    forgetSession(id);
+    globalThis.d4Desktop?.workspace?.removeSession(id);
     await loadHistory();
     setAnalysisStatus("会话已删除");
   } catch (error) { setAnalysisStatus(error.message, true); }
@@ -4431,6 +4443,7 @@ function showSession(session, tasks) {
   }
   state.taskId = session.current_task_id || null;
   applySession(session);
+  globalThis.d4Desktop?.workspace?.analysis(session);
   const lastTask = tasks.at(-1);
   $("taskId").textContent = lastTask?.id || "";
   $("turnInfo").textContent = lastTask?.turns ? "共 " + lastTask.turns + " 轮" : "";

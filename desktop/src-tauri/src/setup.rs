@@ -22,7 +22,10 @@ use windows::{
                 FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
                 FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
             },
-            WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK},
+            WindowsAndMessaging::{
+                MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+                MB_YESNO,
+            },
         },
     },
 };
@@ -35,6 +38,17 @@ pub fn warn(text: &str) {
             &HSTRING::from("D4t4gent · 存储位置"),
             MB_OK | MB_ICONWARNING,
         );
+    }
+}
+
+pub fn confirm_discard_sql() -> bool {
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from("有窗口包含尚未保存的 SQL 草稿。放弃这些草稿并退出应用吗？"),
+            &HSTRING::from("D4t4gent · 退出应用"),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        ) == IDYES
     }
 }
 

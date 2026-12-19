@@ -13,8 +13,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.1/D4t4gent-0.1.1-windows-x64-setup.exe"><strong>下载 Windows x64 安装包</strong></a> ·
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.1.1">发行说明与 SHA-256</a> ·
+  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.2/D4t4gent-0.1.2-windows-x64-setup.exe"><strong>下载 Windows x64 安装包</strong></a> ·
+  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.1.2">发行说明与 SHA-256</a> ·
   <a href="https://github.com/Dasein2/D4t4gent">自托管 Web 版</a>
 </p>
 
@@ -24,9 +24,11 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-52525b" /></a>
 </p>
 
-桌面版随附运行环境，无需另装 Node.js、Docker 或部署管理后台。你需要准备一个可用的模型服务，以及当前电脑能访问的数据库和只读账号。支持 MySQL、PostgreSQL、Apache Doris 和 StarRocks。
+连接 MySQL、PostgreSQL、Apache Doris 或 StarRocks 后，可以直接浏览源表、执行只读 SQL，也可以把指定表和业务文档授权给其他 AI 工具。使用内置 AI 分析时再配置模型。桌面版随附运行环境，无需另装 Node.js、Docker 或部署管理后台。
 
-> **v0.1.1 为未签名的 Windows x64 预览版。** Windows 可能显示安全提示。请从本仓库的 Releases 下载安装包并核对校验值。应用不附带模型权重。
+> **v0.1.2 为未签名的 Windows x64 预览版。** Windows 可能显示安全提示。请从本仓库的 Releases 下载安装包并核对校验值。应用不附带模型权重。
+
+[v0.1.2 新增功能和问题修复](docs/releases/v0.1.2.md) · [查表、SQL 与独立窗口](docs/windows-desktop.md#workbench) · [MCP 接入与授权](docs/windows-desktop.md#mcp) · [任务提醒](docs/windows-desktop.md#notifications)
 
 ![首次设置向导中可选择四种数据库连接](docs/images/desktop-setup.jpg)
 
@@ -36,15 +38,15 @@
 
 ## Quick start
 
-1. **安装**　升级前先从托盘退出旧版。运行 `D4t4gent-0.1.1-windows-x64-setup.exe`，确认安装和保存位置后选择「安装并打开」。缺少 Microsoft Edge WebView2 时，安装程序会尝试联网安装它。
-2. **选择模型**　填写模型服务地址、模型 ID 和所需凭据。使用本机已运行的兼容模型服务时，可选择「本地 / 无需密钥」。模型测试会向选定的服务发送请求。
+1. **安装**　升级前先从托盘退出旧版。运行 `D4t4gent-0.1.2-windows-x64-setup.exe`，确认安装和保存位置后选择「安装并打开」。缺少 Microsoft Edge WebView2 时，安装程序会尝试联网安装它。
+2. **选择是否配置模型**　只查表、写 SQL 或接入其他 AI 工具时，可点「稍后设置」。使用内置 AI 分析时，填写模型服务地址、模型 ID 和所需凭据。模型测试会向选定的服务发送请求。
 3. **连接数据库**　在设置向导中填写连接信息并测试。服务运行在本机时可以使用 `127.0.0.1`，局域网数据库使用当前电脑可达的地址。可选择仅连接一次。
-4. **提出问题**　从右侧目录选择一张表，先查看字段，再选择「针对这张表提问」。设置向导可从右上角应用菜单重新打开。
+4. **查表或分析**　点击顶部「打开表」或双击右侧目录中的表名。按 Ctrl+N 新建查询。已配置模型时，可以单击表名查看字段，再选择「针对这张表提问」。
 
 下载同一版本的 `.exe` 和 `.exe.sha256` 后，可以在下载目录运行以下 PowerShell 命令。结果应为 `True`。
 
 ```powershell
-$file = 'D4t4gent-0.1.1-windows-x64-setup.exe'
+$file = 'D4t4gent-0.1.2-windows-x64-setup.exe'
 $expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Split(' ')[0]
 (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -eq $expected
 ```
@@ -52,6 +54,10 @@ $expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Split(' ')[0]
 ### 自定义安装和存储位置
 
 安装时可以分别选择**安装位置、工作台数据、导出文件和缓存**。安装后在右上角「应用菜单 → 存储位置」可更改后三项，保存后从菜单退出应用再打开。更换工作台数据目录时请选择空文件夹，应用会在下次启动时复制数据并保留原件。更换程序目录需要重新运行安装包。详见[路径示例和迁移说明](docs/windows-desktop.md#locations)。
+
+### 让其他 AI 工具查询工作台资产
+
+从右上角「应用菜单 → MCP 服务」或已保存资产的「更多 → MCP 授权」进入。服务默认关闭。为每个工具分别创建客户端，选择表和业务文档。建议先指定一张表，选择「逐次确认」，在工作台查看 SQL 后再允许本次请求。[接入步骤和权限说明](docs/windows-desktop.md#mcp)
 
 ## Analysis
 
@@ -66,6 +72,7 @@ $expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Split(' ')[0]
 ## Privacy
 
 - 分析服务在当前电脑运行，只监听本机回环地址。模型调用由你选择的服务处理。使用远程模型时，问题、表结构和部分查询结果可能会发送到该服务。
+- MCP 通过本机标准输入输出接入。外部工具可能将获准读取的结构、结果和文档发给其模型。复制的接入配置含客户端密钥，请只保存在可信工具的本机用户设置里。
 - 连接、模型配置和历史默认保存在 `%LOCALAPPDATA%\D4t4gent\data`。Windows DPAPI 保护本机主密钥。历史记录和查询结果可能包含敏感内容，请勿分享数据目录或删除 `master.dpapi`。
 - 关闭窗口会将应用收起到系统托盘。升级或卸载前，右键点击托盘图标，选择「退出应用」。卸载会保留用户数据。
 - 预览版未随附隔离的 Python 分析运行器。详见[安装与隐私说明](docs/windows-desktop.md)。

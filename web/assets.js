@@ -491,6 +491,8 @@ export function initAssets({ list, search, toggle, groupButton, onCreateSession,
         ] : asset.profile ? [
           { glyph: "add", label: "新建会话", run: () => onCreateSession(asset.profile) },
           { glyph: "settings", label: "连接设置", run: () => onEdit(asset.profile) },
+          ...(globalThis.d4Desktop?.openMcp && asset.profile.id
+            ? [{ glyph: "lock", label: "MCP 授权", run: () => globalThis.d4Desktop.openMcp(asset.profile.id) }] : []),
           { glyph: "add", label: "复制连接", run: () => onCopy(asset.profile) },
           { glyph: "remove", label: "删除连接…", run: () => onDeleteAsset(asset.profile), danger: true },
         ] : [{ glyph: "open", label: "打开最近会话", run: () => onOpen(asset.sessions[0]) }];

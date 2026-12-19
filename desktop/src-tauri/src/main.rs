@@ -1,15 +1,17 @@
 #![windows_subsystem = "windows"]
 mod locations;
+mod notifications;
 mod runtime;
 mod setup;
 #[cfg(test)]
 mod tray_test;
 
 use std::{
+    collections::HashSet,
     env,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU16, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -24,6 +26,10 @@ use tauri::{
 struct Desktop {
     child: Mutex<Option<runtime::Runtime>>,
     port: Arc<AtomicU16>,
+    unread: AtomicUsize,
+    extra_windows: AtomicUsize,
+    dirty_windows: Mutex<HashSet<String>>,
+    prompting: AtomicBool,
     closing: AtomicBool,
 }
 
@@ -42,7 +48,16 @@ fn restore(app: &AppHandle) {
     }
 }
 fn quit(app: &AppHandle, restart: bool) {
-    if app.state::<Desktop>().closing.swap(true, Ordering::AcqRel) {
+    let state = app.state::<Desktop>();
+    if state.closing.load(Ordering::Acquire) || state.prompting.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let unsaved = !state.dirty_windows.lock().unwrap().is_empty();
+    if unsaved && !setup::confirm_discard_sql() {
+        state.prompting.store(false, Ordering::Release);
+        return;
+    }
+    if state.closing.swap(true, Ordering::AcqRel) {
         return;
     }
     let app = app.clone();
@@ -206,21 +221,24 @@ fn report_failure(app: &AppHandle) {
     }
 }
 
-fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let dir = data_dir();
-    let storage = match load_storage(&dir) {
-        Ok(storage) => storage,
-        Err(reason) => {
-            setup::warn(&reason);
-            app.handle().exit(1);
-            return Ok(());
-        }
-    };
-    app.manage(storage.clone());
+fn workbench_window(
+    app: &AppHandle,
+    storage: &locations::Storage,
+    token: &str,
+    id: &str,
+) -> tauri::Result<WebviewWindow> {
     let exports = storage.exports.clone();
-    let token = runtime::secret()?;
     let port = app.state::<Desktop>().port.clone();
-    let window = WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
+    let (label, url) = if id.is_empty() {
+        ("main".to_owned(), WebviewUrl::App("index.html".into()))
+    } else {
+        let p = port.load(Ordering::Acquire);
+        (
+            format!("workspace-{id}"),
+            WebviewUrl::External(format!("http://127.0.0.1:{p}/").parse().unwrap()),
+        )
+    };
+    WebviewWindowBuilder::new(app,label,url)
         .title("D4t4gent").inner_size(1320.,850.).min_inner_size(840.,570.)
         .decorations(false).shadow(true).center().disable_drag_drop_handler().devtools(false)
         .general_autofill_enabled(false).data_directory(storage.webview())
@@ -244,8 +262,11 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     *destination=path;
                 }
                 DownloadEvent::Finished{success:false,..} => failed(),
-                DownloadEvent::Finished{success:true,..} => {
-                    let _=view.eval("window.dispatchEvent(new Event('d4-export-saved'))");
+                DownloadEvent::Finished{success:true,url,..} => {
+                    // Correlate an editor save with its own blob, never with a parallel CSV export.
+                    let id = url.as_str().rsplit('/').next().unwrap_or("").replace('-', "");
+                    let safe = if url.scheme()=="blob" && valid_window_id(&id) { &id } else { "" };
+                    let _=view.eval(format!("window.dispatchEvent(new CustomEvent('d4-export-saved',{{detail:'{safe}'}}))"));
                 }
                 _ => ()
             }
@@ -260,10 +281,125 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .on_new_window(|_,_| NewWindowResponse::Deny)
-        .initialization_script(format!("if (window.top === window && location.hostname === '127.0.0.1') window.__d4Launch = '{token}';"))
-        .build()?;
+        .initialization_script(format!("if (window.top === window && location.hostname === '127.0.0.1') {{ window.__d4Launch = '{token}'; window.__d4Window = '{id}'; }}"))
+        .build()
+}
+
+fn valid_window_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn workspace_action(app: &AppHandle, token: &str, action: &str, id: &str) {
+    let state = app.state::<Desktop>();
+    if matches!(action, "dirty" | "clean") && (valid_window_id(id) || id == "main") {
+        let label = if id == "main" {
+            id.to_owned()
+        } else {
+            format!("workspace-{id}")
+        };
+        if app.get_webview_window(&label).is_some() {
+            let mut dirty = state.dirty_windows.lock().unwrap();
+            if action == "dirty" {
+                dirty.insert(label);
+            } else {
+                dirty.remove(&label);
+            }
+        }
+        return;
+    }
+    if !valid_window_id(id) || state.port.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    if action == "open" {
+        if state.extra_windows.fetch_add(1, Ordering::AcqRel) >= 8 {
+            state.extra_windows.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        let app = app.clone();
+        let token = token.to_owned();
+        let id = id.to_owned();
+        // Creating WebView2 synchronously on the UI thread can deadlock on Windows.
+        thread::spawn(move || {
+            let storage = app.state::<locations::Storage>();
+            let state = app.state::<Desktop>();
+            if state.closing.load(Ordering::Acquire) {
+                return;
+            }
+            let Ok(window) = workbench_window(&app, &storage, &token, &id) else {
+                state.extra_windows.fetch_sub(1, Ordering::AcqRel);
+                return;
+            };
+            let handle = app.clone();
+            let label = window.label().to_owned();
+            window.on_window_event(move |event| {
+                let state = handle.state::<Desktop>();
+                match event {
+                    WindowEvent::Destroyed => {
+                        state.dirty_windows.lock().unwrap().remove(&label);
+                        state.extra_windows.fetch_sub(1, Ordering::AcqRel);
+                    }
+                    WindowEvent::CloseRequested { api, .. }
+                        if !state.closing.load(Ordering::Acquire) =>
+                    {
+                        if let Some(view) = handle.get_webview_window(&label) {
+                            if view
+                                .eval("window.dispatchEvent(new Event('d4-request-close'))")
+                                .is_ok()
+                            {
+                                api.prevent_close();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        });
+        return;
+    }
+    let Some(window) = app.get_webview_window(&format!("workspace-{id}")) else {
+        return;
+    };
+    match action {
+        "close" => {
+            let _ = window.destroy();
+        }
+        "minimize" => {
+            let _ = window.minimize();
+        }
+        "maximize" if window.is_maximized().unwrap_or(false) => {
+            let _ = window.unmaximize();
+        }
+        "maximize" => {
+            let _ = window.maximize();
+        }
+        "drag" => {
+            let _ = window.start_dragging();
+        }
+        _ => {}
+    }
+}
+
+fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = data_dir();
+    let storage = match load_storage(&dir) {
+        Ok(storage) => storage,
+        Err(reason) => {
+            setup::warn(&reason);
+            app.handle().exit(1);
+            return Ok(());
+        }
+    };
+    app.manage(storage.clone());
+    let token = runtime::secret()?;
+    let window = workbench_window(app.handle(), &storage, &token, "")?;
     let app_handle = app.handle().clone();
     window.on_window_event(move |event| {
+        if let WindowEvent::Focused(true) = event {
+            notifications::clear_attention(&app_handle);
+        }
         if let WindowEvent::CloseRequested { api, .. } = event {
             if !app_handle
                 .state::<Desktop>()
@@ -277,7 +413,7 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
     TrayIconBuilder::with_id("workbench")
         .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("D4t4gent · 打开工作台")
+        .tooltip(notifications::TRAY_TITLE)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -298,6 +434,7 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .join("runtime");
     thread::spawn(move || {
         let receiver = handle.clone();
+        let window_token = token.clone();
         let result = runtime::Runtime::launch(root, &dir, &storage, &token, move |msg| {
             let state = receiver.state::<Desktop>();
             if state.closing.load(Ordering::Acquire) {
@@ -314,8 +451,16 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(win) = receiver.get_webview_window("main") {
                     let _ = win.navigate(format!("http://127.0.0.1:{port}/").parse().unwrap());
                 }
+            } else if let Some(status) = msg["taskFinished"].as_str() {
+                notifications::task_finished(&receiver, status);
+            } else if msg["mcpPending"].as_bool() == Some(true) {
+                notifications::mcp_pending(&receiver);
             } else if let Some(action) = msg["action"].as_str() {
-                command(&receiver, action);
+                if let Some((name, id)) = action.split_once(':') {
+                    workspace_action(&receiver, &window_token, name, id);
+                } else {
+                    command(&receiver, action);
+                }
             } else if msg.get("error").is_some() {
                 report_failure(&receiver);
             }

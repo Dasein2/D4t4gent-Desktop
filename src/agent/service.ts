@@ -1077,7 +1077,12 @@ export class AnalysisService {
       }
       throw error;
     });
-    if (selection && !selected.handle.hasAuth) {
+    // A desktop user can browse a database before configuring the first model.
+    // Reopen that same local default without switching models or relaxing AI task checks.
+    const localDefault = !this.accounts && ownerKey === "account/desktop" && !this.modelReady &&
+      selection?.provider === this.app.model.provider && selection.modelId === this.app.model.modelId &&
+      !this.providers.get(this.app.model.provider);
+    if (selection && !selected.handle.hasAuth && !localDefault) {
       throw new AppError("RECONNECT_MODEL_REQUIRED", "原模型缺少凭证，请选择可用模型后恢复分析。");
     }
     if (this.providers.get(this.app.model.provider) && !selected.handle.hasAuth) {

@@ -19,6 +19,7 @@ import {
   CATALOG_TABLE_KINDS,
   tableCountsByScope,
   catalogLimit,
+  catalogRelations,
   catalogMatch,
   CATALOG_MATCHES,
   cellText,
@@ -566,6 +567,7 @@ export class MysqlEngine implements Engine {
                ${searchColumns && filter.includeMatchDetails ? ", mc.match_column, mc.match_count" : ""}
         FROM information_schema.TABLES t ${columnJoin}
         WHERE ${scopeWhere("t.TABLE_SCHEMA")} ${match.where}
+          ${catalogRelations(filter, "t.TABLE_SCHEMA", "t.TABLE_NAME", value => this.literal(value))}
       ) catalog
       ${filter.kinds ? `WHERE object_kind IN (${filter.kinds.map((value) => this.literal(value)).join(",")})` : ""}
       ORDER BY match_rank, TABLE_SCHEMA, TABLE_NAME ${catalogLimit(filter)}`,

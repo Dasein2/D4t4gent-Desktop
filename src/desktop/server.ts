@@ -1,5 +1,8 @@
 import { createInterface } from "node:readline";
 import { createServer } from "node:http";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { DesktopMcp } from "./mcp/host.js";
 import { loadConfig } from "../config.js";
 import type { AnalysisService } from "../agent/service.js";
 import { createDesktopApp } from "./http.js";
@@ -28,13 +31,34 @@ async function main() {
   delete process.env.DATA_AGENT_API_TOKEN;
   config.profileSecretKey = key;
   let service: AnalysisService | undefined;
+  let mcp: DesktopMcp | undefined;
   const startEngine = async () => {
     const [{ AnalysisService }, {createHttpApp}] = await Promise.all([import("../agent/service.js"), import("../api/http.js")]);
     service = await AnalysisService.create(config);
-    return createHttpApp(service, {desktop:true});
+    try {
+      const { DesktopMcp } = await import("./mcp/host.js");
+      mcp = new DesktopMcp(service, () => { send({ mcpPending: true }); });
+      await mcp.resume();
+    } catch {
+      // Corrupt access state must fail closed without preventing the normal workbench from opening.
+      mcp?.shutdown();
+      mcp = undefined;
+    }
+    return createHttpApp(service, {
+      desktop: true, mcp,
+      onTaskFinished(status) {
+        if (status === "succeeded" || status === "failed" || status === "incomplete") {
+          send({ taskFinished: status });
+        }
+      },
+    });
   };
   let engine: ReturnType<typeof startEngine> | undefined;
   const app = await createDesktopApp(config, action => send({ action }), () => engine ??= startEngine());
+  if (existsSync(join(dataDir, "mcp", "access.v1"))) {
+    engine ??= startEngine();
+    void engine.catch(() => undefined);
+  }
   const server = createServer(app);
   server.listen(0, "127.0.0.1", () => {
     const addr = server.address();
@@ -43,6 +67,7 @@ async function main() {
   await input.next();
   server.close();
   server.closeAllConnections();
+  mcp?.shutdown();
   await service?.shutdown();
   process.exit(0);
 }

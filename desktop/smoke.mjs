@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync,readFileSync,rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join,resolve } from "node:path";
@@ -27,11 +29,13 @@ const socket=db && new PGLiteSocketServer({db,host:"127.0.0.1",port:0,maxConnect
 const modelKey="synthetic-"+randomBytes(12).toString("hex");
 let calls=0;
 let verifiedRef;
+let hold;
 const provider=createServer(async (req,res)=>{
   if (req.headers.authorization!=="Bearer "+modelKey) {res.writeHead(401).end();return;}
   // Force a reproducible tool sequence while using the actual SDK, read-only
   // gateway, SQL result store, evidence review and task stream in the installer.
   if(req.method==="POST" && req.url==="/v1/chat/completions") {
+    if (hold) await hold.promise;
     let raw="";
     for await (const chunk of req) raw+=chunk;
     const {messages}=JSON.parse(raw);
@@ -68,16 +72,16 @@ async function check(pass) {
   const t=Date.now();
   const child=spawn(join(runtime,"node.exe"),["dist/desktop/server.js"],{env,cwd:runtime,windowsHide:true});
   const exited=once(child,"exit");
+  const notifications=[];
   const deadline=setTimeout(()=>child.kill(),45000);
   try {
     const ready=new Promise((resolve,reject)=>{
-      let input="";
-      child.stdout.on("data",data=>{
-        input+=data;
-        const m=input.match(/^D4 (.+)\n/m);
-        if (!m)return;
-        const event=JSON.parse(m[1]);
-        if(event.port) resolve(event.port);else reject(new Error("Startup failed"));
+      createInterface({input:child.stdout}).on("line",line=>{
+        if(!line.startsWith("D4 "))return;
+        const event=JSON.parse(line.slice(3));
+        if(event.port) resolve(event.port);
+        else if(event.error) reject(new Error("Startup failed"));
+        else if(Object.hasOwn(event,"taskFinished")) notifications.push(event);
       });
       child.on("exit",()=>reject(Error("Child exited before ready")));
       child.on("error",reject);
@@ -94,6 +98,11 @@ async function check(pass) {
       return text && JSON.parse(text);
     }
     assert.equal((await fetch(base+"/v1/profiles")).status,401);
+    assert.equal((await fetch(base+"/v1/desktop/mcp")).status,401);
+    const mcp = await api("/v1/desktop/mcp");
+    assert.equal(mcp.enabled, false);
+    assert.equal(mcp.listening, false);
+    assert.deepEqual(mcp.clients, []);
     assert.equal((await fetch(base+"/admin")).status,404);
     assert.equal((await fetch(base+"/api/admin/accounts")).status,404);
     assert.equal((await fetch(base+"/v1/auth/status")).status,404);
@@ -103,7 +112,10 @@ async function check(pass) {
     const html=await (await fetch(base)).text();
     assert(html.includes("desktop.js") && !html.includes(token));
     assert.equal((await api("/desktop/intro")).empty,pass===1);
-    for(const path of ["/desktop.js","/desktop.css","/workbench.css","/model-manager.js?load=1","/presentation/index.js","/brand/postgres.svg"]){
+    for(const path of ["/desktop.js","/desktop.css","/desktop-workspace.js","/desktop-workspace.css","/desktop-browser.js",
+      "/desktop-mcp.js","/desktop-mcp-grants.js","/desktop-mcp-components.js","/desktop-mcp.css",
+      "/desktop-controls.js","/desktop-document.js","/desktop-grid.js","/presentation/desktop-editor.js","/presentation/desktop-format.js",
+      "/workbench.css","/model-manager.js?load=1","/presentation/index.js","/brand/postgres.svg"]){
       const asset=await fetch(base+path);
       assert.equal(asset.status,200,path);
       assert.match(asset.headers.get("content-type"),/javascript|css|svg/,path);
@@ -111,6 +123,7 @@ async function check(pass) {
     }
     await api("/desktop/preferences","PUT",{"data-agent-token":"not-a-display-option"},400);
     await api("/desktop/window/invalid","POST",undefined,404);
+    await api("/desktop/window/taskFinished","POST",undefined,404);
     await api("/desktop/window/locations","POST",undefined,204);
     assert((await api("/v1/model/providers")).editable);
     if(pass===1){
@@ -160,6 +173,29 @@ async function check(pass) {
       const detail=await api(path+"/object?schema="+schema+"&name="+name);
       assert(detail.columns.some(c=>c.name===column));
       console.log("Catalog, table counts, column search and schema inspection passed");
+      const read=path+"/desktop/read";
+      const source={kind:"table",schema,name,limit:50};
+      const data=await api(read,"POST",source);
+      assert.equal(data.rows.length,expected);
+      assert.equal(data.hasMore,false);
+      assert(data.columns.some(c=>c.name===column));
+      const grouped=await api(read,"POST",{kind:"query",sql:"select count(*) as n from "+table});
+      assert.equal(Number(grouped.rows[0][0]),expected);
+      assert.equal((await api(path)).session.queries.used,session.session.queries.used);
+      for(const sql of ["DELETE FROM "+table,"select 1; select 2","SELECT * FROM no_access.hidden"])
+        await api(read,"POST",{kind:"query",sql},400);
+      await api(read,"POST",{...source,offset:-1},400);
+      await api(read,"POST",{...source,sort:[{column:"missing",direction:"desc"}]},400);
+      await api(read,"POST",{...source,filters:[{column,op:"= OR",value:"1"}]},400);
+      if (!fixture) {
+        const filter=await api(read,"POST",{...source,filters:[{column,op:">",value:"20"}]});
+        assert.equal(filter.rows.length,0);
+        const exact=await api(read,"POST",{kind:"query",sql:"select 9007199254740993::bigint as id, 0.001230::numeric as price"});
+        assert.deepEqual(exact.rows,[["9007199254740993","0.001230"]]);
+        const limited=await api(read,"POST",{kind:"query",sql:"select * from generate_series(1, 51)",limit:50});
+        assert.equal(limited.rows.length,50); assert(limited.hasMore);
+      }
+      console.log("Source browser, SQL, independent analysis budget and SQL guard passed");
       const {task,events_url}=await api(path+"/tasks","POST",{goal:"请用只读查询统计 "+table+" 的总行数。",max_turns:7},202);
       const stream=await fetch(base+events_url,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(20000)});
       assert.equal(stream.status,200);
@@ -178,6 +214,28 @@ async function check(pass) {
       assert.equal(Number(results[0].preview[0][0]),expected);
       assert(events.includes("analysis_review"));
       console.log("Desktop SDK, SQL, streaming, evidence review and answer reference passed");
+      // Replaying a completed task must not notify again. A background task with
+      // no SSE connection still notifies, while a cancelled queued task does not.
+      const replay=await fetch(base+events_url,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(5000)});
+      let history="";
+      for await (const chunk of replay.body.pipeThrough(new TextDecoderStream())) {
+        history+=chunk;
+        if(history.includes("event: task_finished\n"))break;
+      }
+      assert(history.includes("event: task_finished\n"));
+      hold=Promise.withResolvers();
+      let background;
+      try {
+        background=(await api(path+"/tasks","POST",{goal:"再统计一次 "+table+" 的总行数。"},202)).task;
+        const queued=(await api(path+"/tasks","POST",{goal:"取消这条排队任务。"},202)).task;
+        assert.equal((await api("/v1/tasks/"+queued.id+"/cancel","POST")).task.status,"cancelled");
+      } finally { hold.resolve(); hold=undefined; }
+      for(let i=0;i<200 && notifications.length<2;i++) await delay(50);
+      assert.equal((await api("/v1/tasks/"+background.id)).task.status,"succeeded");
+      assert.deepEqual(notifications,[{taskFinished:"succeeded"},{taskFinished:"succeeded"}]);
+      console.log("Desktop notifications: one status per completion, no replay, cancellation or task data");
+    } else {
+      assert.deepEqual(notifications,[]);
     }
     assert.equal((await api("/v1/sessions")).sessions.length>=1,true);
     assert.equal((await api("/v1/model/providers/desktop-test/discover","POST",{
