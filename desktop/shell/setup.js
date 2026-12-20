@@ -46,7 +46,7 @@
   $("close").onclick = () => { if (!busy) void invoke("cancel_locations"); };
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && !busy) $("close").click();
-    if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) e.preventDefault();
+    if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) e.preventDefault();
   });
   $("fields").oninput = e => { e.target.title = e.target.value; hint(); };
   $("reset").onclick = () => fill(info.install ? info.defaultProgram : info.program,info.defaults);
@@ -62,7 +62,9 @@
       finally { lock(false); button.focus(); }
     };
   }
-  const clean = value => value.trim().replaceAll("/","\\").replace(/\\+$/,"");
+  const clean = value => info.platform === "macos"
+    ? value.replace(/\/+$/, "") || (value.startsWith("/") ? "/" : "")
+    : value.trim().replaceAll("/","\\").replace(/\\+$/,"");
   $("locations").onsubmit = async event => {
     event.preventDefault();
     if (busy || finished || !info) return;
@@ -88,11 +90,13 @@
     info = value;
     $("heading").textContent = info.install ? "安装 D4t4gent" : "存储位置";
     $("subtitle").textContent = info.install ? "选择安装和保存位置，或直接使用默认设置。" : "可直接输入路径，或浏览本机文件夹。";
-    $("version").textContent = "Windows x64 · " + info.version;
+    const mac = info.platform === "macos";
+    $("version").textContent = (mac ? "macOS" : "Windows x64") + " · " + info.version;
+    if (mac) $("cacheHint").textContent = "本地分析引擎的临时文件";
     $("accept").textContent = info.install ? "安装并打开" : "保存位置";
     if (!info.install) {
       $("program").readOnly = true;
-      $("programHint").textContent = "如需更改，请退出应用后重新运行安装包";
+      $("programHint").textContent = mac ? "退出后可在访达中移动应用" : "如需更改，请退出应用后重新运行安装包";
       document.querySelector('[data-browse="program"]').hidden = true;
     }
     fill(info.program,info.selected);

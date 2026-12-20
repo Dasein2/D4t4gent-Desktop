@@ -14,6 +14,7 @@ import { createHttpApp } from "../src/api/http.js";
 import { businessContextScope } from "../src/business-context/store.js";
 import { ConnectionConfig } from "../src/db/types.js";
 import { DesktopMcp } from "../src/desktop/mcp/host.js";
+import { McpListener } from "../src/desktop/mcp/listener.js";
 import { McpStore, DESKTOP_OWNER, newKey, type Grant } from "../src/desktop/mcp/store.js";
 import { McpAssets, validateQuery } from "../src/desktop/mcp/assets.js";
 import { McpTools } from "../src/desktop/mcp/tools.js";
@@ -67,6 +68,24 @@ test("MCP SQL allowlist applies to physical sources in joins, CTEs, unions and n
       assert.throws(() => validateQuery(baseGrant, config, text), engine + " " + text);
     assert.throws(() => validateQuery({ ...baseGrant, mode: "structure" }, config, "SELECT * FROM sales.orders"));
   }
+});
+
+test("MCP shutdown cancels a pending endpoint lookup before a listener can bind", async t => {
+  const config = await testConfig();
+  config.profileSecretKey = newKey();
+  const service = await AnalysisService.create(config);
+  const store = new McpStore(config.dataDir, config.profileSecretKey);
+  const tools = new McpTools(store, new McpAssets(service), () => {});
+  const listener = new McpListener(store, tools, () => {});
+  t.after(async () => {
+    listener.stop();
+    await service.shutdown();
+    await cleanup(config);
+  });
+  const starting = listener.start();
+  listener.shutdown();
+  await assert.rejects(starting, /startup cancelled/);
+  assert.equal(listener.listening, false);
 });
 
 test("an unanswered request and a client expiring mid-approval both fail closed before any database access", async t => {

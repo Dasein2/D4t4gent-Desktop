@@ -1,14 +1,17 @@
-use crate::locations::{self, Config, Storage};
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-    thread,
-    time::Duration,
-};
+#[cfg(windows)]
+use crate::locations;
+use crate::locations::{Config, Storage};
+#[cfg(target_os = "macos")]
+pub use crate::macos::{confirm_discard_sql, warn};
+use std::{env, path::PathBuf, thread};
+#[cfg(windows)]
+use std::{fs, path::Path, time::Duration};
+#[cfg(windows)]
+use tauri::WindowEvent;
 use tauri::{
-    webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
+#[cfg(windows)]
 use windows::{
     core::{HRESULT, HSTRING},
     Win32::{
@@ -30,6 +33,7 @@ use windows::{
     },
 };
 
+#[cfg(windows)]
 pub fn warn(text: &str) {
     unsafe {
         MessageBoxW(
@@ -41,6 +45,7 @@ pub fn warn(text: &str) {
     }
 }
 
+#[cfg(windows)]
 pub fn confirm_discard_sql() -> bool {
     unsafe {
         MessageBoxW(
@@ -52,11 +57,13 @@ pub fn confirm_discard_sql() -> bool {
     }
 }
 
+#[cfg(windows)]
 fn signal(name: &str) -> PathBuf {
     env::current_exe().unwrap().parent().unwrap().join(name)
 }
 
 // NSIS uses UTF-16LE. Never embed selected paths in a command line or script.
+#[cfg(windows)]
 fn initial(name: &str) -> Result<PathBuf, String> {
     let bytes = fs::read(signal(name)).map_err(|_| "无法读取安装目录。")?;
     let words: Vec<u16> = bytes
@@ -70,16 +77,21 @@ fn initial(name: &str) -> Result<PathBuf, String> {
 
 pub fn program() -> PathBuf {
     let exe = env::current_exe().unwrap();
-    exe.parent().unwrap().parent().unwrap().to_path_buf()
+    #[cfg(windows)]
+    let depth = 2;
+    #[cfg(target_os = "macos")]
+    let depth = 3; // D4t4gent.app/Contents/MacOS/D4t4gent
+    exe.ancestors()
+        .nth(depth)
+        .expect("application directory")
+        .to_path_buf()
 }
 
 fn installer(window: &WebviewWindow) -> Result<bool, String> {
     let url = window.url().map_err(|_| "无法验证窗口。")?;
-    if url.host_str() == Some("tauri.localhost")
-        && url.port().is_none()
-        && url.path() == "/setup.html"
-    {
+    if crate::local_document(&url, "/setup.html") {
         match window.label() {
+            #[cfg(windows)]
             "installer" => return Ok(true),
             "locations" => return Ok(false),
             _ => (),
@@ -93,21 +105,35 @@ pub fn location_info(window: WebviewWindow) -> Result<serde_json::Value, String>
     let install = installer(&window)?;
     let home = crate::data_dir();
     let cfg = Config::read(&home)?;
+    #[cfg(windows)]
     let current = if install {
         initial("initial.txt")?
     } else {
         program()
     };
+    #[cfg(windows)]
+    let (registered, default_program) = (
+        if install {
+            initial("registered.txt")?
+        } else {
+            current.clone()
+        },
+        locations::default_program(&home),
+    );
+    #[cfg(target_os = "macos")]
+    let (current, registered, default_program) = (program(), program(), program());
     Ok(serde_json::json!({
+        "platform":std::env::consts::OS,
         "install":install, "program":current,"version":env!("CARGO_PKG_VERSION"),
-        "defaultProgram":locations::default_program(&home),"defaults":Storage::defaults(&home),
+        "defaultProgram":default_program,"defaults":Storage::defaults(&home),
         "selected":cfg.selected(&home),"active":cfg.active(&home),
-        "registered": if install { initial("registered.txt")? } else { current.clone() }
+        "registered":registered
     }))
 }
 
 // A filesystem-only shell picker on its own STA. The WebView never gets a
 // directory listing, a shell handle or a generic filesystem permission.
+#[cfg(windows)]
 fn choose(owner: isize, start: &Path) -> windows::core::Result<Option<String>> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -149,13 +175,31 @@ pub async fn browse_location(
     start: PathBuf,
 ) -> Result<Option<String>, String> {
     installer(&window)?;
-    let owner = window.hwnd().map_err(|_| "无法定位窗口。")?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || choose(owner, &start))
-        .await
-        .map_err(|_| "无法打开文件夹选择器。")?
-        .map_err(|_| "无法打开文件夹选择器，请直接输入路径。".into())
+    #[cfg(target_os = "macos")]
+    {
+        // NSOpenPanel, like all AppKit UI, must run on the main thread.
+        let (send, recv) = std::sync::mpsc::sync_channel(1);
+        window
+            .run_on_main_thread(move || {
+                let _ = send.send(crate::macos::choose(&start));
+            })
+            .map_err(|_| "无法打开文件夹选择器。")?;
+        tauri::async_runtime::spawn_blocking(move || recv.recv())
+            .await
+            .map_err(|_| "选择器已关闭。")?
+            .map_err(|_| "选择器已关闭。".into())
+    }
+    #[cfg(windows)]
+    {
+        let owner = window.hwnd().map_err(|_| "无法定位窗口。")?.0 as isize;
+        tauri::async_runtime::spawn_blocking(move || choose(owner, &start))
+            .await
+            .map_err(|_| "无法打开文件夹选择器。")?
+            .map_err(|_| "无法打开文件夹选择器，请直接输入路径。".into())
+    }
 }
 
+#[cfg(windows)]
 fn validate_install(target: &Path, storage: &Storage) -> Result<(), String> {
     let home = crate::data_dir();
     let old = initial("registered.txt")?;
@@ -168,6 +212,7 @@ fn validate_install(target: &Path, storage: &Storage) -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(windows)]
 pub fn silent_check() -> Result<(), String> {
     let home = crate::data_dir();
     validate_install(
@@ -188,44 +233,53 @@ pub fn save_locations(
         cfg.validate(&home, &program(), &storage)?;
         return cfg.schedule(&home, storage);
     }
-    if signal("accept.flag").exists() {
-        return Err("安装已开始。".into());
+    #[cfg(target_os = "macos")]
+    {
+        let _ = target;
+        Err("请在访达中管理应用位置。".into())
     }
-    validate_install(&target, &storage)?;
-    let bytes: Vec<u8> = target
-        .to_str()
-        .unwrap()
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    fs::write(signal("target.txt"), bytes)
-        .and_then(|_| fs::write(signal("accept.flag"), b"ok"))
-        .map_err(|_| "无法写入安装临时目录。")?;
-    thread::spawn(move || {
-        // Commit preferences only after NSIS has switched the complete payload.
-        for _ in 0..6000 {
-            if signal("error.flag").exists() {
-                break;
-            }
-            if signal("ready.flag").exists() {
-                let result = Config::read(&home).and_then(|cfg| cfg.schedule(&home, storage));
-                let name = if result.is_ok() {
-                    "saved.flag"
-                } else {
-                    "failed.flag"
-                };
-                let _ = fs::write(signal(name), b"ok");
-                break;
-            }
-            thread::sleep(Duration::from_millis(100));
+    #[cfg(windows)]
+    {
+        if signal("accept.flag").exists() {
+            return Err("安装已开始。".into());
         }
-    });
-    Ok(())
+        validate_install(&target, &storage)?;
+        let bytes: Vec<u8> = target
+            .to_str()
+            .unwrap()
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        fs::write(signal("target.txt"), bytes)
+            .and_then(|_| fs::write(signal("accept.flag"), b"ok"))
+            .map_err(|_| "无法写入安装临时目录。")?;
+        thread::spawn(move || {
+            // Commit preferences only after NSIS has switched the complete payload.
+            for _ in 0..6000 {
+                if signal("error.flag").exists() {
+                    break;
+                }
+                if signal("ready.flag").exists() {
+                    let result = Config::read(&home).and_then(|cfg| cfg.schedule(&home, storage));
+                    let name = if result.is_ok() {
+                        "saved.flag"
+                    } else {
+                        "failed.flag"
+                    };
+                    let _ = fs::write(signal(name), b"ok");
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+        Ok(())
+    }
 }
 
 #[tauri::command]
 pub fn cancel_locations(window: WebviewWindow) -> Result<(), String> {
     if installer(&window)? {
+        #[cfg(windows)]
         if !signal("accept.flag").exists() || signal("error.flag").exists() {
             let _ = fs::write(signal("cancel.flag"), b"cancel");
             window.app_handle().exit(0);
@@ -253,7 +307,7 @@ fn build_window(app: &AppHandle, install: bool, cache: PathBuf) -> tauri::Result
     .devtools(false)
     .data_directory(cache)
     .on_new_window(|_, _| NewWindowResponse::Deny)
-    .on_navigation(|url| url.host_str() == Some("tauri.localhost") && url.path() == "/setup.html")
+    .on_navigation(|url| crate::local_document(url, "/setup.html"))
     .build()
 }
 
@@ -269,11 +323,12 @@ pub fn open(app: &AppHandle) {
         if build_window(&app, false, cache).is_err()
             && app.get_webview_window("locations").is_none()
         {
-            warn("无法打开存储位置，请退出应用后重试。");
+            let _ = app.run_on_main_thread(|| warn("无法打开存储位置，请退出应用后重试。"));
         }
     });
 }
 
+#[cfg(windows)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![

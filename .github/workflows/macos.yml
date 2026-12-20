@@ -1,0 +1,99 @@
+name: Build and verify macOS desktop
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      RUSTFLAGS: --remap-path-prefix=/Users/runner=/build/user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Prepare both architectures
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm ci --no-audit --no-fund
+          npm run check
+      - name: Build and sign the universal application locally
+        run: npm run desktop:build:mac
+      - name: Verify macOS storage, IPC, and navigation
+        run: |
+          cargo test --release --locked --target aarch64-apple-darwin --manifest-path desktop/src-tauri/Cargo.toml
+          node --import tsx --test 'tests/desktop*.test.ts'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-universal
+          path: desktop/release/*-macos-universal.*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-universal
+          path: desktop/release
+      - name: Check the disk image and ZIP on this CPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          npm ci --no-audit --no-fund
+          (cd desktop/release && shasum -a 256 -c ./*.sha256)
+          image="$RUNNER_TEMP/disk"
+          hdiutil verify desktop/release/*.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$image" desktop/release/*.dmg
+          trap 'hdiutil detach "$image"' EXIT
+          npm run desktop:smoke:mac -- "$image/D4t4gent.app"
+          ditto -x -k desktop/release/*.zip "$RUNNER_TEMP/unpacked"
+          codesign --verify --deep --strict --all-architectures "$RUNNER_TEMP/unpacked/D4t4gent.app"
+          diff -qr "$image/D4t4gent.app/Contents" "$RUNNER_TEMP/unpacked/D4t4gent.app/Contents"
+      - name: Launch the packaged app and check its local workbench
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/unpacked/D4t4gent.app/Contents/MacOS/D4t4gent" &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            kill -0 "$app"
+            engine=$(pgrep -P "$app" -x node | head -1 || true)
+            if [[ -n "$engine" ]]; then
+              port=$(lsof -nP -a -p "$engine" -iTCP -sTCP:LISTEN -Fn | sed -n 's/^n127\.0\.0\.1://p' | head -1 || true)
+              if [[ "$port" =~ ^[0-9]+$ ]] && curl -fsS --max-time 3 "http://127.0.0.1:$port/" -o "$RUNNER_TEMP/index.html" && grep -q desktop.js "$RUNNER_TEMP/index.html"; then
+                echo "Desktop started and served the workbench on $(uname -m)"
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          echo "Desktop did not start its local service" >&2
+          exit 1

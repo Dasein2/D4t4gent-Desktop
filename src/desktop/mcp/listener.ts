@@ -1,11 +1,12 @@
 import { createServer, type Server, type TLSSocket } from "node:tls";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { endpoint, ipcOptions } from "./ipc.js";
+import { listenEndpoint, ipcOptions } from "./ipc.js";
 import { active, type Client, type McpStore } from "./store.js";
 import { McpTools, protocol } from "./tools.js";
 
 export class McpListener {
   private server?: Server;
+  private generation = 0;
   private readonly sessions = new Map<TLSSocket, Client>();
   private readonly verified = new WeakMap<TLSSocket, Client>();
   private readonly monitor: NodeJS.Timeout;
@@ -35,6 +36,10 @@ export class McpListener {
 
   async start() {
     if (this.listening) return;
+    const generation = ++this.generation;
+    const path = await listenEndpoint(this.store.state.channel);
+    // A Unix socket probe may have yielded to a stop or a shutdown.
+    if (generation !== this.generation) throw new Error("MCP startup cancelled");
     const server = createServer(
       {
         ...ipcOptions,
@@ -81,7 +86,7 @@ export class McpListener {
     this.server = server;
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(endpoint(this.store.state.channel), () => {
+      server.listen(path, () => {
         server.off("error", reject);
         server.on("error", () => {
           if (this.server === server) this.stop();
@@ -92,6 +97,7 @@ export class McpListener {
   }
 
   stop() {
+    ++this.generation;
     const server = this.server;
     this.server = undefined;
     if (server?.listening) server.close();

@@ -107,7 +107,7 @@ export function openHelp() {
     ],
     [
       "开启 MCP 服务并复制配置",
-      "把配置添加到对应工具的本机 MCP 设置，保存后重新连接。桌面应用收起到托盘仍可使用，退出后服务关闭。",
+      "把配置添加到对应工具的本机 MCP 设置，保存后重新连接。隐藏主窗口后仍可使用，退出应用后服务关闭。",
     ],
     [
       "核对访问记录",
@@ -184,7 +184,7 @@ export function openConfig(client, request, enabled) {
         const selection = getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-        panel.message("已选中完整配置，请按 Ctrl+C 复制。");
+        panel.message(window.d4Desktop?.mac ? "已选中完整配置，请按 ⌘C 复制。" : "已选中完整配置，请按 Ctrl+C 复制。");
       }
     },
     "primary",

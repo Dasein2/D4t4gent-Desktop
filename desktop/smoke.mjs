@@ -8,11 +8,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join,resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 
-const runtime=process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL(".stage/app/runtime/",import.meta.url));
+const runtime = resolve(process.argv[2] || join(import.meta.dirname, process.platform === "darwin"
+  ? ".stage/macos/D4t4gent.app/Contents/Resources/runtime" : ".stage/app/runtime"));
+const node = process.env.D4_SMOKE_HOST_NODE === "1" ? process.execPath :
+  process.platform === "win32" ? join(runtime,"node.exe") : resolve(runtime,"../../MacOS/node");
 // Optional real engines use only the disposable loopback fixtures in windows-desktop.md.
 const fixture=process.argv[3];
 const ports={mysql:59138,doris:59139,starrocks:59140};
@@ -67,10 +69,13 @@ let previous;
 async function check(pass) {
   const token=randomBytes(32).toString("hex");
   const env={};
-  for(const k of ["SystemRoot","WINDIR","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","PATHEXT","COMSPEC"])env[k]=process.env[k];
-  Object.assign(env,{DATA_AGENT_DATA_DIR:dir,PATH:runtime+";"+env.SystemRoot+"\\System32"});
+  if (process.platform === "win32") {
+    for(const k of ["SystemRoot","WINDIR","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","PATHEXT","COMSPEC"])env[k]=process.env[k];
+    env.PATH=runtime+";"+env.SystemRoot+"\\System32";
+  } else Object.assign(env,{HOME:dir,TMPDIR:dir,PATH:"/usr/bin:/bin:/usr/sbin:/sbin"});
+  env.DATA_AGENT_DATA_DIR=dir;
   const t=Date.now();
-  const child=spawn(join(runtime,"node.exe"),["dist/desktop/server.js"],{env,cwd:runtime,windowsHide:true});
+  const child=spawn(node,["dist/desktop/server.js"],{env,cwd:runtime,windowsHide:true});
   const exited=once(child,"exit");
   const notifications=[];
   const deadline=setTimeout(()=>child.kill(),45000);

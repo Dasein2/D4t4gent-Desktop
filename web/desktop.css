@@ -1,4 +1,4 @@
-/* Windows shell and first-run extensions to workbench.css */
+/* Desktop shell and first-run extensions to workbench.css */
 html[data-desktop] body {height:100dvh;overflow:hidden;background:var(--panel)}
 @media (min-width:761px) {
   /* Focusing the search box before the first layout must not scroll the entire pane. */
@@ -65,6 +65,12 @@ body > header .brand {align-self:stretch}
 .d-controls #dMenu:after {content:"";position:absolute;right:134px;height:18px;border-right:1px solid var(--border)}
 #dMenuList,.d-edit-menu {position:fixed;display:grid;gap:2px;z-index:2147483645;box-shadow:var(--shadow-lg);background:var(--panel);border-radius:10px;padding:6px;min-width:128px}
 #dMenuList {top:46px;right:126px;width:210px}
+html[data-desktop-platform="macos"] { --font: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif }
+html[data-desktop-platform="macos"] body > header { -webkit-user-select:none }
+html[data-desktop-platform="macos"] .d-controls #dMenu:after {display:none}
+html[data-desktop-platform="macos"] .d-controls {align-items:center;margin-right:8px}
+html[data-desktop-platform="macos"] .d-controls #dMenu {width:32px;height:32px;min-height:32px;border-radius:7px;margin:0}
+html[data-desktop-platform="macos"] #dMenuList {right:10px}
 #dMenuList[hidden],.d-edit-menu[hidden],#dSetup [hidden],#dMenuList [hidden],#dToast[hidden] {display:none!important}
 #dMenuList button,.d-edit-menu button {padding:8px 10px;display:flex;align-items:center;justify-content:flex-start;gap:10px;border:0;box-shadow:none;text-align:left;background:transparent;color:var(--text);font-weight:500}
 #dMenuList button:hover,.d-edit-menu button:not(:disabled):hover {background:var(--surface-hover)}

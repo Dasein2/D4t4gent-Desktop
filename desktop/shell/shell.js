@@ -13,7 +13,9 @@ if (statusLine) {
   function showRecovery() {
     document.querySelector("#line").hidden = true;
     document.querySelector("#recovery").hidden = false;
-    statusLine.textContent = "暂时无法打开工作台。请确认应用安装完整，并使用原 Windows 用户重试。你的本地数据会保留。";
+    statusLine.textContent = location.protocol === "tauri:"
+      ? "暂时无法打开工作台。请确认应用完整，并允许原用户访问登录钥匙串后重试。本地数据会保留。"
+      : "暂时无法打开工作台。请确认应用安装完整，并使用原 Windows 用户重试。你的本地数据会保留。";
   }
   window.addEventListener("d4-failure",showRecovery);
   if(location.hash === "#failed") showRecovery();

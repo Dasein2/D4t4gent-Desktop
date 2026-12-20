@@ -1,5 +1,4 @@
-// Windows MCP acceptance. Run against the development build or the staged runtime.
-// Real desktop service and MCP wire, ephemeral Windows data and an isolated Chromium context.
+// Real desktop service and MCP wire, ephemeral data and an isolated browser context.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomBytes } from "node:crypto";
@@ -15,13 +14,16 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(
+const { chromium, webkit } = require(
   require.resolve("playwright-core", {
     paths: [process.env.D4_PLAYWRIGHT_ROOT || join(import.meta.dirname, ".stage/ui")],
   })
 );
-const runtime = resolve(process.argv[2] || join(import.meta.dirname, ".stage/app/runtime"));
-const node = existsSync(join(runtime, "node.exe")) ? join(runtime, "node.exe") : process.execPath;
+const runtime = resolve(process.argv[2] || join(import.meta.dirname, process.platform === "darwin"
+  ? ".stage/macos/D4t4gent.app/Contents/Resources/runtime" : ".stage/app/runtime"));
+const isMac = process.platform === "darwin" || process.env.D4_BROWSER === "webkit";
+const bundled = process.platform === "win32" ? join(runtime,"node.exe") : resolve(runtime, "../../MacOS/node");
+const node = existsSync(bundled) || process.platform === "darwin" ? bundled : process.execPath;
 const data = mkdtempSync(join(tmpdir(), "d4-mcp-qa-"));
 const pg = new PGlite();
 const db = new PGLiteSocketServer({ db: pg, host: "127.0.0.1", port: 0, maxConnections: 10 });
@@ -46,6 +48,8 @@ async function start() {
       TMP: data,
       TEMP: data,
       USERPROFILE: data,
+      HOME: data,
+      TMPDIR: data,
       DATA_AGENT_DATA_DIR: data,
     },
     cwd: runtime,
@@ -124,11 +128,14 @@ try {
     });
   }
   await api("/desktop/preferences", "PUT", { "data-agent-desktop-intro-v1": "done" });
-  browser = await chromium.launch({ channel: process.env.D4_BROWSER || "msedge", headless: true });
+  browser = isMac ? await webkit.launch() : await chromium.launch({ channel: process.env.D4_BROWSER || "msedge", headless: true });
   const context = await browser.newContext({ viewport: { width: 1366, height: 870 } });
-  await context.addInitScript(auth => {
+  await context.addInitScript(({ auth, mac, version }) => {
     window.__d4Launch = auth;
-    // Capture the copied bytes in this isolated page. Never touch the Windows clipboard.
+    window.__d4Platform = mac ? "macos" : "windows";
+    window.__d4Version = version;
+    if (mac) Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    // Capture the copied bytes in this isolated page. Never touch the system clipboard.
     let clipboard;
     Object.defineProperty(navigator, "clipboard", {
       value: {
@@ -138,7 +145,7 @@ try {
         readText: async () => clipboard,
       },
     });
-  }, token);
+  }, { auth: token, mac: isMac, version: require("../package.json").version });
   page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("pageerror", e => errors.push(e.message));
@@ -148,6 +155,10 @@ try {
   await page.goto(base, { waitUntil: "domcontentloaded" });
   if (await at("#dBack").isVisible()) await click("#dBack");
   await at(".db-tabs").waitFor({ timeout: 25000 });
+  if (isMac) {
+    const { macWorkspace } = await import("./webkit-workspace.mjs");
+    await macWorkspace(page, shot, name);
+  }
   await click("#dMenu");
   await click("#dMcp");
   await at(".mp-art").waitFor();
@@ -206,7 +217,7 @@ try {
   const result = client.callTool({ name: "execute_query", arguments: args });
   await click(".mp-pending");
   await byName("仅允许本次").waitFor();
-  assert.deepEqual(portEvent, { mcpPending: true }, "only a fixed signal should reach Windows");
+  assert.deepEqual(portEvent, { mcpPending: true }, "only a fixed signal should reach the desktop shell");
   await shot("05-approve");
   await byName("仅允许本次").click();
   assert.deepEqual((await result).structuredContent.rows, [["9007199254740993", "123.4500"]]);

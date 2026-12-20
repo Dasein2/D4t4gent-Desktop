@@ -1,4 +1,4 @@
-import { el, box, btn, menu, closePopup, copy, popup, drag, clamp } from "./desktop-controls.js";
+import { el, box, btn, menu, closePopup, copy, popup, drag, clamp, shortcut } from "./desktop-controls.js";
 import { createNavigator, queryFor, qualified } from "./desktop-browser.js";
 import { mountDocument } from "./desktop-document.js";
 
@@ -321,7 +321,7 @@ export function createWorkspace(ctx, shell) {
         tab.detached = true;
         tab.exhausted = false;
         tab.lastRequest = null;
-        tab.error = "原会话已删除。草稿仅保留在此窗口，请按 Ctrl+S 保存或复制到新查询。";
+        tab.error = shortcut("原会话已删除。草稿仅保留在此窗口，请按 Ctrl+S 保存或复制到新查询。");
         continue;
       }
       tabs.splice(tabs.indexOf(tab), 1);
@@ -519,7 +519,7 @@ export function createWorkspace(ctx, shell) {
         const messages = {
           SQL_FORBIDDEN_STATEMENT: "仅支持只读查询，请移除写入或管理语句。",
           SQL_FORBIDDEN_KEYWORD: "该语句包含只读连接不允许的关键字。",
-          SQL_MULTIPLE_STATEMENTS: "请选中一条 SQL，或将光标移到要执行的语句后按 Ctrl + Enter。",
+          SQL_MULTIPLE_STATEMENTS: shortcut("请选中一条 SQL，或将光标移到要执行的语句后按 Ctrl + Enter。"),
           SQL_FORBIDDEN_FUNCTION: "该函数不允许在只读查询中调用。",
           SQL_SCOPE_VIOLATION: "该表不在当前连接允许的查询范围内。",
         };
@@ -587,6 +587,10 @@ export function createWorkspace(ctx, shell) {
       return;
     }
     display(tab);
+  }
+  function closeActive() {
+    if (tabs.length === 1 && (shell.child || shell.mac)) return void shell.requestClose();
+    void close(active);
   }
   async function close(tab) {
     if (isAnalysis(tab) && tabs.filter(isAnalysis).length === 1) return;
@@ -693,13 +697,15 @@ export function createWorkspace(ctx, shell) {
       else if (ctrl && key === "o" && !e.shiftKey) open.click();
       else if (ctrl && key === "f" && active.kind === "table" && active.mode === "data" && active.data) mounted?.find();
       else if (ctrl && key === "w") {
-        if (tabs.length === 1 && shell.child) document.getElementById("dClose").click();
-        else void close(active);
-      } else if (ctrl && key === "tab") {
-        const i = (tabs.indexOf(active) + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
+        if (shell.mac && e.shiftKey) void shell.requestClose();
+        else closeActive();
+      } else if ((e.ctrlKey && key === "tab") ||
+        (shell.mac && e.metaKey && e.shiftKey && ["BracketLeft", "BracketRight"].includes(e.code))) {
+        const back = key === "tab" ? e.shiftKey : e.code === "BracketLeft";
+        const i = (tabs.indexOf(active) + (back ? -1 : 1) + tabs.length) % tabs.length;
         void activate(tabs[i]);
       } else if (ctrl && /^[1-9]$/.test(key) && tabs[Number(key) - 1]) void activate(tabs[Number(key) - 1]);
-      else if (e.key === "F5" && mounted) mounted.refresh();
+      else if ((e.key === "F5" || (shell.mac && e.metaKey && key === "r")) && mounted) mounted.refresh();
       else if (e.key === "Escape" && active.controller) active.controller.abort();
       else return;
       e.preventDefault();
@@ -714,6 +720,7 @@ export function createWorkspace(ctx, shell) {
     removeSession,
     disconnect,
     restore,
+    closeActive,
     dirty,
     flushDraftState: () => reporting,
     table: (object, external) => state.sessionReady && openTable(state.session, object, external),

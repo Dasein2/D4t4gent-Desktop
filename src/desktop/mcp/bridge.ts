@@ -11,7 +11,14 @@ if (!match) {
   process.stderr.write("D4t4gent MCP: missing or invalid D4T4GENT_MCP_TOKEN.\n");
   process.exit(1);
 }
-const raw = connect(endpoint(match[1]!));
+let path: string;
+try {
+  path = endpoint(match[1]!);
+} catch {
+  process.stderr.write("D4t4gent MCP: local service directory unavailable. Check the desktop app and user account.\n");
+  process.exit(1);
+}
+const raw = connect(path);
 let open = false;
 const failed = () => {
   if (!open && !process.exitCode) {

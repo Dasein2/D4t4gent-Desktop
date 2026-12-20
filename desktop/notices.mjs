@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 // Include notices for bundled frontend modules as well as the native shell.
 // Never ship Cargo metadata directly: it includes the builder's local paths.
-export function writeNotices(root, runtime) {
+export function writeNotices(root, runtime, rustTarget) {
   const sources = [];
   const texts = new Map();
   function collect(dir, label, license, url, author) {
@@ -30,7 +30,7 @@ export function writeNotices(root, runtime) {
       "https://www.npmjs.com/package/" + pkg.name + "/v/" + dep.version, author);
   }
 
-  const host = execFileSync("rustc", ["-vV"], { encoding: "utf8" }).match(/^host: (\S+)/m)?.[1];
+  const host = rustTarget || execFileSync("rustc", ["-vV"], { encoding: "utf8" }).match(/^host: (\S+)/m)?.[1];
   if (!host) throw Error("Rust target missing");
   const metadata = JSON.parse(execFileSync("cargo", [
     "metadata", "--locked", "--format-version", "1", "--filter-platform", host,

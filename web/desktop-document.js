@@ -1,4 +1,4 @@
-import { box, el, btn, menu, dialog, select, drag, clamp, field, copy, download } from "./desktop-controls.js";
+import { box, el, btn, menu, dialog, select, drag, clamp, field, copy, download, shortcut } from "./desktop-controls.js";
 import { editFilters, showStructure } from "./desktop-browser.js";
 import { mountGrid, exportGrid } from "./desktop-grid.js";
 
@@ -603,7 +603,7 @@ export function mountDocument(host, tab, actions) {
     }
     if (!tab.data) {
       const title = tab.evicted ? "为节省内存，已释放后台结果" : table ? "正在打开表…" : "执行 SQL 后，结果将显示在这里";
-      const text = table ? "" : "Ctrl + Enter 执行选区或当前语句，Ctrl + Space 补全表名和字段。";
+      const text = table ? "" : shortcut("Ctrl + Enter 执行选区或当前语句，Ctrl + Space 补全表名和字段。");
       area.replaceChildren(box("db-empty", el("strong", "", title), el("span", "", text)));
       return;
     }

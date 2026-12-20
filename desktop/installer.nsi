@@ -4,7 +4,7 @@ ManifestDPIAware true
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include ".stage\size.nsh"
-!define VER "0.1.2"
+!define VER "0.1.3"
 !define PUBLISHER "Dasein2"
 !define NOTIFICATION_KEY "Software\Classes\AppUserModelId\app.d4t4gent.desktop"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\D4t4gent"

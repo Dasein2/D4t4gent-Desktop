@@ -1,6 +1,6 @@
 {
   "name": "d4t4gent",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "MIT",
   "repository": "github:Dasein2/D4t4gent-Desktop",
   "private": true,
@@ -15,6 +15,8 @@
     "accounts": "tsx scripts/manage-accounts.ts",
     "build": "tsc -p tsconfig.json && npm run build:presentation",
     "desktop:build": "pwsh -NoProfile -File desktop/build.ps1",
+    "desktop:build:mac": "node desktop/build-macos.mjs",
+    "desktop:smoke:mac": "node desktop/macos-smoke.mjs",
     "desktop:smoke": "node desktop/smoke.mjs",
     "desktop:smoke:workspace": "node desktop/workspace-smoke.mjs",
     "desktop:smoke:mcp": "node desktop/mcp-smoke.mjs",

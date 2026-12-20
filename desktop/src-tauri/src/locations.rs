@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::{fs::OpenOptions, os::windows::fs::MetadataExt};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Write},
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,7 +26,12 @@ impl Storage {
     pub fn defaults(home: &Path) -> Self {
         Self {
             data: home.join("data"),
+            #[cfg(windows)]
             cache: home.join("cache"),
+            #[cfg(target_os = "macos")]
+            cache: dirs::cache_dir()
+                .map(|p| p.join("D4t4gent"))
+                .unwrap_or_else(|| home.join("cache")),
             exports: dirs::download_dir().unwrap_or_else(|| home.join("exports")),
         }
     }
@@ -34,6 +41,7 @@ impl Storage {
     }
 }
 
+#[cfg(windows)]
 pub fn default_program(home: &Path) -> PathBuf {
     home.parent().unwrap().join("Programs").join("D4t4gent")
 }
@@ -59,10 +67,59 @@ fn safe_name(name: &str) -> bool {
             && "0123456789¹²³".contains(stem.chars().last().unwrap()))
 }
 
+#[cfg(target_os = "macos")]
+fn ordinary(meta: &fs::Metadata) -> bool {
+    !meta.file_type().is_symlink()
+}
+
+#[cfg(windows)]
 fn ordinary(meta: &fs::Metadata) -> bool {
     meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
 }
 
+#[cfg(target_os = "macos")]
+pub fn check_path(path: &Path, label: &str, _: usize) -> Result<(), String> {
+    use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
+    let bad = || format!("{label}请选择本机上的完整文件夹路径，不能使用链接或相对路径。");
+    let text = path.to_str().ok_or_else(bad)?;
+    if text.len() > 900
+        || !text.starts_with('/')
+        || key(path).starts_with("/volumes") && path.components().count() < 4
+        || text[1..].split('/').any(|part| {
+            part.is_empty()
+                || part == "."
+                || part == ".."
+                || part.len() > 255
+                || part.chars().any(char::is_control)
+        })
+    {
+        return Err(bad());
+    }
+    let mut existing = PathBuf::from("/");
+    for part in text[1..].split('/') {
+        let next = existing.join(part);
+        match fs::symlink_metadata(&next) {
+            Ok(m) if m.is_dir() && ordinary(&m) => existing = next,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            _ => return Err(bad()),
+        }
+    }
+    // A missing external volume must not be recreated as a folder on the boot disk.
+    if key(path).starts_with("/volumes") && existing.components().count() < 3 {
+        return Err(bad());
+    }
+    let name = CString::new(existing.as_os_str().as_bytes()).map_err(|_| bad())?;
+    let mut stats = MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: name is NUL-terminated and statfs initializes stats on success.
+    if unsafe { libc::statfs(name.as_ptr(), stats.as_mut_ptr()) } != 0
+        || unsafe { stats.assume_init() }.f_flags & libc::MNT_LOCAL as u32 == 0
+    {
+        return Err(format!("{label}请选择可用的本地磁盘。"));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 // Validate each component before following it. Reject device paths, network drives,
 // junctions and 8.3 aliases that could bypass the overlap checks.
 pub fn check_path(path: &Path, label: &str, max_len: usize) -> Result<(), String> {
@@ -105,7 +162,14 @@ pub fn check_path(path: &Path, label: &str, max_len: usize) -> Result<(), String
 }
 
 fn key(p: &Path) -> PathBuf {
-    PathBuf::from(p.to_string_lossy().to_lowercase())
+    let name = p.to_string_lossy().to_lowercase();
+    // Finder and text entry may use different Unicode representations of
+    // the same directory. Compare normalized names, keep the actual spelling.
+    #[cfg(target_os = "macos")]
+    let name = objc2_foundation::NSString::from_str(&name)
+        .precomposedStringWithCanonicalMapping()
+        .to_string();
+    PathBuf::from(name)
 }
 fn overlaps(a: &Path, b: &Path) -> bool {
     let (a, b) = (key(a), key(b));
@@ -134,6 +198,7 @@ fn empty(path: &Path) -> bool {
     }
 }
 
+#[cfg(windows)]
 pub fn check_program(program: &Path, registered: Option<&Path>, home: &Path) -> Result<(), String> {
     check_path(program, "安装位置", 110)?;
     if key(home).starts_with(key(program)) || key(program).starts_with(key(home)) {
@@ -207,6 +272,12 @@ impl Config {
         ];
         for (i, &(label, path)) in fields.iter().enumerate() {
             check_path(path, label, 180)?;
+            #[cfg(target_os = "macos")]
+            if (path != &old.data && key(path) == key(&old.data))
+                || (path != &old.cache && key(path) == key(&old.cache))
+            {
+                return Err(format!("{label}请保留原目录的拼写或选择另一个目录。"));
+            }
             if key(home).starts_with(key(path))
                 || overlaps(path, program)
                 || overlaps(path, &home.join("webview"))
@@ -229,7 +300,7 @@ impl Config {
         }
         if key(&selected.cache) != key(&old.cache)
             && !empty(&selected.cache)
-            && key(&selected.cache) != key(&home.join("cache"))
+            && key(&selected.cache) != key(&Storage::defaults(home).cache)
         {
             return Err("缓存请选空文件夹。".into());
         }
@@ -244,10 +315,17 @@ impl Config {
         self.write(home)
     }
 
-    // Called only after the single-instance guard, before WebView2 or Node starts.
+    // Called only after the single-instance guard, before the webview or Node starts.
     pub fn activate(&mut self, home: &Path, program: &Path) -> Result<Storage, String> {
         let old = self.active(home);
         check_path(&old.data, "工作台数据", 180)?;
+        #[cfg(target_os = "macos")]
+        {
+            check_path(&old.cache, "缓存", 180)?;
+            if overlaps(&old.data, program) || overlaps(&old.cache, program) {
+                return Err("应用与工作台数据或缓存目录重叠，请将应用移到「应用程序」。".into());
+            }
+        }
         if self.active.is_some() && !old.data.is_dir() {
             return Err(format!(
                 "找不到原工作台数据目录 {}。请检查磁盘连接和访问权限后重试。",
@@ -362,8 +440,16 @@ mod tests {
     use super::*;
     struct Fixture(PathBuf);
     impl Fixture {
+        fn root() -> PathBuf {
+            let root = std::env::temp_dir();
+            // /var commonly points to /private/var. On Windows canonicalize
+            // adds a verbatim device prefix which the application rejects.
+            #[cfg(target_os = "macos")]
+            let root = fs::canonicalize(root).unwrap();
+            root
+        }
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
+            let path = Self::root().join(format!(
                 "D4 路径 {}",
                 &crate::runtime::secret().unwrap()[..12]
             ));
@@ -380,10 +466,39 @@ mod tests {
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
-            assert_eq!(self.0.parent(), Some(std::env::temp_dir().as_path()));
+            assert_eq!(self.0.parent(), Some(Self::root().as_path()));
             fs::remove_dir_all(&self.0).unwrap();
         }
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_paths_require_local_directories_without_aliases() {
+        let f = Fixture::new();
+        let link = f.0.join("alias");
+        std::os::unix::fs::symlink(&f.0, &link).unwrap();
+        assert!(check_path(&f.0.join("名字 with spaces"), "缓存", 180).is_ok());
+        assert!(check_path(&link.join("data"), "缓存", 180).is_err());
+        assert!(overlaps(&f.0.join("Café"), &f.0.join("Cafe\u{301}/cache")));
+        assert!(!overlaps(&f.0.join("Café"), &f.0.join("Cafe")));
+        for invalid in [
+            "/",
+            "relative",
+            "~/Documents",
+            "/Users/../test",
+            "/./test",
+            "//server/files",
+            "/Volumes",
+            "/Volumes/drive",
+            "/volumes/drive",
+        ] {
+            assert!(
+                check_path(Path::new(invalid), "缓存", 180).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
     #[test]
     fn program_requires_empty_or_registered_install() {
         let f = Fixture::new();
@@ -496,7 +611,10 @@ mod tests {
     fn exports_use_only_basename_and_keep_existing_files() {
         let f = Fixture::new();
         let dir = f.storage().exports;
+        #[cfg(windows)]
         let file = Path::new(r"C:\Downloads\报表.csv");
+        #[cfg(target_os = "macos")]
+        let file = Path::new("/Users/test/Downloads/报表.csv");
         let target = export_path(&dir, file).unwrap();
         assert_eq!(target, dir.join("报表.csv"));
         fs::write(target, b"keep").unwrap();

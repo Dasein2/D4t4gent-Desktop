@@ -460,6 +460,12 @@ export function mountGrid(host, result, state, actions) {
       e,
     );
   };
+  // The native macOS Edit menu can deliver a copy event without a keydown.
+  grid.oncopy = (e) => {
+    if (e.target !== grid || !e.clipboardData || !rows.length) return;
+    e.clipboardData.setData("text/plain", selectedText());
+    e.preventDefault();
+  };
   grid.onkeydown = (e) => {
     if (e.target !== grid || !rows.length) return;
     const ctrl = e.ctrlKey || e.metaKey,

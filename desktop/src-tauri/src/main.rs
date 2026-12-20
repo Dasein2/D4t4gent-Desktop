@@ -1,9 +1,12 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod locations;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg_attr(target_os = "macos", path = "macos/notifications.rs")]
 mod notifications;
 mod runtime;
 mod setup;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tray_test;
 
 use std::{
@@ -16,14 +19,17 @@ use std::{
     },
     thread,
 };
+#[cfg(windows)]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::{DownloadEvent, NewWindowResponse},
     AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 #[derive(Default)]
 struct Desktop {
+    #[cfg(target_os = "macos")]
+    lock: Mutex<Option<std::fs::File>>,
     child: Mutex<Option<runtime::Runtime>>,
     port: Arc<AtomicU16>,
     unread: AtomicUsize,
@@ -39,8 +45,22 @@ fn stop(app: &AppHandle) {
     if let Some(mut runtime) = state.child.lock().unwrap().take() {
         runtime.stop();
     };
+    #[cfg(target_os = "macos")]
+    state.lock.lock().unwrap().take();
+}
+
+// Never show questions, SQL, result data or a connection name on the lock screen.
+fn notification_title(status: &str) -> Option<&'static str> {
+    match status {
+        "succeeded" => Some("分析任务已完成"),
+        "failed" => Some("分析任务失败"),
+        "incomplete" => Some("分析任务未完成"),
+        _ => None,
+    }
 }
 fn restore(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -48,11 +68,21 @@ fn restore(app: &AppHandle) {
     }
 }
 fn quit(app: &AppHandle, restart: bool) {
+    #[cfg(target_os = "macos")]
+    if objc2::MainThreadMarker::new().is_none() {
+        let ui = app.clone();
+        let _ = app.run_on_main_thread(move || quit(&ui, restart));
+        return;
+    }
     let state = app.state::<Desktop>();
     if state.closing.load(Ordering::Acquire) || state.prompting.swap(true, Ordering::AcqRel) {
         return;
     }
     let unsaved = !state.dirty_windows.lock().unwrap().is_empty();
+    #[cfg(target_os = "macos")]
+    if unsaved {
+        let _ = app.show();
+    }
     if unsaved && !setup::confirm_discard_sql() {
         state.prompting.store(false, Ordering::Release);
         return;
@@ -102,16 +132,39 @@ fn command(app: &AppHandle, action: &str) {
     }
 }
 
+#[cfg(windows)]
+const SHELL_ORIGIN: &str = "http://tauri.localhost";
+#[cfg(target_os = "macos")]
+const SHELL_ORIGIN: &str = "tauri://localhost";
+
+fn local_document(url: &tauri::Url, path: &str) -> bool {
+    url.as_str().split('#').next() == Some(format!("{SHELL_ORIGIN}{path}").as_str())
+}
+
+fn boot_page(url: &tauri::Url) -> bool {
+    local_document(url, "/index.html") || local_document(url, "/")
+}
+
+fn allowed_navigation(url: &tauri::Url, port: u16) -> bool {
+    if port == 0 {
+        boot_page(url)
+    } else {
+        url.as_str() == format!("http://127.0.0.1:{port}/")
+    }
+}
+
 // Custom commands are confined to our packaged boot and tray documents.
 // The workbench receives no general Tauri IPC or shell permissions.
 #[tauri::command]
 fn shell_action(window: WebviewWindow, action: String) {
     let Ok(url) = window.url() else { return };
-    if url.host_str() != Some("tauri.localhost") || url.port().is_some() {
-        return;
-    }
-    if window.label() == "tray" {
-        let _ = window.hide();
+    match window.label() {
+        "main" if boot_page(&url) => (),
+        #[cfg(windows)]
+        "tray" if local_document(&url, "/tray.html") => {
+            let _ = window.hide();
+        }
+        _ => return,
     }
     match action.as_str() {
         "quit" | "restore" | "retry" => command(window.app_handle(), &action),
@@ -119,9 +172,18 @@ fn shell_action(window: WebviewWindow, action: String) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn data_dir() -> PathBuf {
+    dirs::data_dir()
+        .expect("macOS user profile")
+        .join("D4t4gent")
+}
+
+#[cfg(windows)]
 fn data_dir() -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").expect("Windows profile")).join("D4t4gent")
 }
+#[cfg(windows)]
 fn tray_click(app: &AppHandle, button: MouseButton, x: f64, y: f64) {
     match button {
         MouseButton::Left => restore(app),
@@ -130,6 +192,7 @@ fn tray_click(app: &AppHandle, button: MouseButton, x: f64, y: f64) {
     }
 }
 
+#[cfg(windows)]
 fn tray_theme(dir: &std::path::Path) -> &'static str {
     let prefs = std::fs::read(dir.join("desktop.json"))
         .ok()
@@ -141,6 +204,7 @@ fn tray_theme(dir: &std::path::Path) -> &'static str {
     }
 }
 
+#[cfg(windows)]
 fn show_tray(app: AppHandle, x: f64, y: f64) {
     // Creating WebView2 synchronously in a Windows tray callback can deadlock.
     thread::spawn(move || {
@@ -163,7 +227,7 @@ fn show_tray(app: AppHandle, x: f64, y: f64) {
                     .data_directory(storage.webview())
                     .initialization_script(format!("window.d4Theme='{theme}'"))
                     .on_new_window(|_, _| NewWindowResponse::Deny)
-                    .on_navigation(|url| url.host_str() == Some("tauri.localhost"))
+                    .on_navigation(|url| local_document(url, "/tray.html"))
                     .build();
             let Ok(menu) = result else {
                 restore(&app);
@@ -216,7 +280,7 @@ fn report_failure(app: &AppHandle) {
     }
     app.state::<Desktop>().port.store(0, Ordering::Release);
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.navigate("http://tauri.localhost/index.html#failed".parse().unwrap());
+        let _ = w.navigate(format!("{SHELL_ORIGIN}/index.html#failed").parse().unwrap());
         let _ = w.eval("window.dispatchEvent(new Event('d4-failure'))");
     }
 }
@@ -240,7 +304,7 @@ fn workbench_window(
     };
     WebviewWindowBuilder::new(app,label,url)
         .title("D4t4gent").inner_size(1320.,850.).min_inner_size(840.,570.)
-        .decorations(false).shadow(true).center().disable_drag_drop_handler().devtools(false)
+        .decorations(cfg!(target_os = "macos")).shadow(true).center().disable_drag_drop_handler().devtools(false)
         .general_autofill_enabled(false).data_directory(storage.webview())
         .on_download(move |view,event| {
             let failed = || {let _=view.eval("window.dispatchEvent(new Event('d4-export-failed'))");};
@@ -264,7 +328,7 @@ fn workbench_window(
                 DownloadEvent::Finished{success:false,..} => failed(),
                 DownloadEvent::Finished{success:true,url,..} => {
                     // Correlate an editor save with its own blob, never with a parallel CSV export.
-                    let id = url.as_str().rsplit('/').next().unwrap_or("").replace('-', "");
+                    let id = url.as_str().rsplit('/').next().unwrap_or("").replace('-', "").to_ascii_lowercase();
                     let safe = if url.scheme()=="blob" && valid_window_id(&id) { &id } else { "" };
                     let _=view.eval(format!("window.dispatchEvent(new CustomEvent('d4-export-saved',{{detail:'{safe}'}}))"));
                 }
@@ -273,15 +337,10 @@ fn workbench_window(
             true
         })
         .on_navigation(move |url| {
-            let p = port.load(Ordering::Acquire);
-            url.scheme()=="http" && match url.host_str() {
-                Some("tauri.localhost") => p == 0 && url.port().is_none(),
-                Some("127.0.0.1") => p != 0 && url.port()==Some(p) && url.path()=="/",
-                _ => false,
-            }
+            allowed_navigation(url, port.load(Ordering::Acquire))
         })
         .on_new_window(|_,_| NewWindowResponse::Deny)
-        .initialization_script(format!("if (window.top === window && location.hostname === '127.0.0.1') {{ window.__d4Launch = '{token}'; window.__d4Window = '{id}'; }}"))
+        .initialization_script(format!("if (window.top === window && location.hostname === '127.0.0.1') {{ window.__d4Launch = '{token}'; window.__d4Window = '{id}'; window.__d4Platform = '{}'; window.__d4Version = '{}'; }}", env::consts::OS, env!("CARGO_PKG_VERSION")))
         .build()
 }
 
@@ -384,6 +443,15 @@ fn workspace_action(app: &AppHandle, token: &str, action: &str, id: &str) {
 
 fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = data_dir();
+    #[cfg(target_os = "macos")]
+    match macos::lock_profile(&dir) {
+        Ok(file) => *app.state::<Desktop>().lock.lock().unwrap() = Some(file),
+        Err(reason) => {
+            setup::warn(reason);
+            app.handle().exit(1);
+            return Ok(());
+        }
+    }
     let storage = match load_storage(&dir) {
         Ok(storage) => storage,
         Err(reason) => {
@@ -411,6 +479,9 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    #[cfg(target_os = "macos")]
+    macos::install_menu(app)?;
+    #[cfg(windows)]
     TrayIconBuilder::with_id("workbench")
         .icon(app.default_window_icon().unwrap().clone())
         .tooltip(notifications::TRAY_TITLE)
@@ -428,6 +499,9 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(app)?;
     let handle = app.handle().clone();
+    #[cfg(target_os = "macos")]
+    let root = app.path().resource_dir()?.join("runtime");
+    #[cfg(windows)]
     let root = env::current_exe()?
         .parent()
         .ok_or("Cannot locate runtime")?
@@ -467,7 +541,15 @@ fn launch(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         });
         match result {
             Ok(runtime) => {
-                *handle.state::<Desktop>().child.lock().unwrap() = Some(runtime);
+                let state = handle.state::<Desktop>();
+                let mut child = state.child.lock().unwrap();
+                if state.closing.load(Ordering::Acquire) {
+                    drop(child);
+                    let mut runtime = runtime;
+                    runtime.stop();
+                } else {
+                    *child = Some(runtime);
+                }
             }
             Err(_) => report_failure(&handle),
         }
@@ -491,14 +573,20 @@ fn load_storage(home: &std::path::Path) -> Result<locations::Storage, String> {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    macos::private_files();
+    #[cfg(windows)]
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-install")) {
         std::process::exit(if setup::silent_check().is_ok() { 0 } else { 1 });
     }
+    #[cfg(windows)]
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--installer")) {
         return setup::run();
     }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)))
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)));
+    builder
         .manage(Desktop::default())
         .invoke_handler(tauri::generate_handler![
             shell_action,
@@ -510,9 +598,47 @@ fn main() {
         .setup(launch)
         .build(tauri::generate_context!())
         .expect("D4t4gent")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                stop(app);
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => stop(app),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => restore(app),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
+                api.prevent_exit();
+                macos::request_quit(app);
             }
+            _ => (),
         });
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+
+    #[test]
+    fn only_packaged_boot_or_exact_live_origin_can_navigate() {
+        let boot = format!("{SHELL_ORIGIN}/index.html#failed").parse().unwrap();
+        assert!(allowed_navigation(&boot, 0));
+        assert!(!allowed_navigation(&boot, 1234));
+        let home = "http://127.0.0.1:1234/".parse().unwrap();
+        assert!(allowed_navigation(&home, 1234));
+        assert!(!allowed_navigation(&home, 0));
+        for value in [
+            "http://127.0.0.1:1235/",
+            "http://127.0.0.1:1234/api/",
+            "http://user@127.0.0.1:1234/",
+            "https://127.0.0.1:1234/",
+            "http://127.0.0.1:1234/?redirect=test",
+            "tauri://localhost/setup.html",
+            "http://tauri.localhost/setup.html",
+            "tauri://localhost.evil.test/",
+            "https://tauri.localhost/index.html",
+        ] {
+            let url = value.parse().unwrap();
+            assert!(!allowed_navigation(&url, 0), "{value}");
+            assert!(!allowed_navigation(&url, 1234), "{value}");
+        }
+    }
 }

@@ -1,4 +1,4 @@
-use super::Desktop;
+use super::{notification_title as message, Desktop};
 use std::sync::atomic::Ordering;
 use tauri::{image::Image, AppHandle, Manager, UserAttentionType};
 use windows::{
@@ -26,16 +26,6 @@ fn badge(count: usize, tray: bool) -> Image<'static> {
         .copied()
         .collect();
     Image::new_owned(pixels, 32, 32)
-}
-
-// Only fixed copy can reach the lock screen, taskbar or notification history.
-fn message(status: &str) -> Option<&'static str> {
-    match status {
-        "succeeded" => Some("分析任务已完成"),
-        "failed" => Some("分析任务失败"),
-        "incomplete" => Some("分析任务未完成"),
-        _ => None,
-    }
 }
 
 pub fn clear_attention(app: &AppHandle) {

@@ -56,14 +56,24 @@ export function icon(name) {
   svg.append(path);
   return svg;
 }
+export function shortcut(label) {
+  if (!window.d4Desktop?.mac || typeof label !== "string") return label;
+  return label
+    .replace(/  F5$/, "  ⌘R")
+    .replace(/Alt\+Shift\+F/g, "⇧⌘F")
+    .replace(/Ctrl\s*\+?\s*Shift\s*\+?\s*/g, "⇧⌘")
+    .replace(/Ctrl\s*\+?\s*Enter/g, "⌘↩")
+    .replace(/Ctrl\s*\+?\s*Space/g, "⌘I")
+    .replace(/Ctrl\s*\+?\s*(?=[A-Z]\b)/g, "⌘");
+}
 export function btn(name, label, handler, title = label, cls = "") {
   const b = el("button", "db-btn " + cls);
   b.type = "button";
   if (name) b.append(icon(name));
   if (label) b.append(el("span", "db-label", label));
   if (title) {
-    b.title = title;
-    b.setAttribute("aria-label", title);
+    b.title = /  (?:Ctrl\+|Alt\+|F5$)/.test(title) ? shortcut(title) : title;
+    b.setAttribute("aria-label", b.title);
   }
   b.onclick = handler;
   return b;
@@ -171,7 +181,7 @@ export function menu(anchor, entries, at) {
       closePopup();
       action();
     });
-    if (note) b.append(el("small", null, note));
+    if (note) b.append(el("small", null, /^Ctrl (?:Shift )?[A-Z]$/.test(note) ? shortcut(note) : note));
     body.append(b);
   }
   popup(anchor, body, at);
@@ -190,7 +200,7 @@ export function download(name, content, type) {
   a.href = URL.createObjectURL(new Blob([content], { type }));
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  return a.href.split("/").at(-1).replaceAll("-", "");
+  return a.href.split("/").at(-1).replaceAll("-", "").toLowerCase();
 }
 export function dialog(title, content) {
   closePopup();

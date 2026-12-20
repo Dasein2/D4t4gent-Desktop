@@ -4,37 +4,39 @@ const {JSDOM,VirtualConsole}=require(require.resolve("jsdom",{paths:[process.env
 const {readFileSync}=require("node:fs");
 const assert=require("node:assert/strict");
 const path=require("node:path");
-const root=path.resolve(process.argv[2] || "desktop/.stage/app/runtime/web");
+const root=path.resolve(process.argv[2] || (process.platform === "darwin"
+  ? "desktop/.stage/macos/D4t4gent.app/Contents/Resources/runtime/web" : "desktop/.stage/app/runtime/web"));
 const read=f=>readFileSync(path.join(root,f),"utf8");
-async function checkLocations(install){
+async function checkLocations(install,mac=false){
   const shell=f=>readFileSync(path.join(__dirname,"shell",f),"utf8");
-  const dom=new JSDOM(shell("setup.html"),{url:"http://tauri.localhost/setup.html",runScripts:"outside-only",pretendToBeVisual:true});
+  const dom=new JSDOM(shell("setup.html"),{url:mac?"tauri://localhost/setup.html":"http://tauri.localhost/setup.html",runScripts:"outside-only",pretendToBeVisual:true});
   const w=dom.window,doc=w.document,$=id=>doc.getElementById(id);
   const next=()=>new Promise(resolve=>setTimeout(resolve,0));
-  const defaults={data:"D:\\Data",cache:"D:\\Cache",exports:"D:\\Exports"};
-  const program="D:\\App",calls=[];
+  const defaults=mac ? {data:"/Users/test/Library/Application Support/D4t4gent/data",cache:"/Users/test/Library/Caches/D4t4gent",exports:"/Users/test/Downloads"} : {data:"D:\\Data",cache:"D:\\Cache",exports:"D:\\Exports"};
+  const program=mac?"/Applications/D4t4gent.app":"D:\\App",calls=[];
   let selection=null,fail=false;
   w.__TAURI_INTERNALS__={invoke:async (command,args)=>{
     calls.push({command,args});
-    if(command==="location_info")return {install,program,defaultProgram:program,defaults,selected:defaults,active:defaults,version:"test"};
+    if(command==="location_info")return {platform:mac?"macos":"windows",install,program,defaultProgram:program,defaults,selected:defaults,active:defaults,version:"test"};
     if(command==="browse_location")return selection;
     if(command==="save_locations"&&fail)throw "请选择空文件夹";
   }};
   w.eval(shell("setup.js"));
   await next();
   assert.equal($("program").readOnly,!install);
+  assert.equal($("version").textContent,(mac?"macOS":"Windows x64")+" · test");
   assert.equal(doc.querySelector('[data-browse="program"]').hidden,!install);
   assert.equal(doc.querySelectorAll("[data-browse]:not([hidden])").length,install?4:3);
   const browse=doc.querySelector('[data-browse="data"]');
   await browse.onclick();
   assert.equal($("data").value,defaults.data);
-  selection="E:\\分析 记录";
+  selection=mac?"/Users/test/分析 记录":"E:\\分析 记录";
   await browse.onclick();
   assert.equal($("data").value,selection);
   assert.match($("detail").textContent,/原数据保留/);
   $("reset").click();
   assert.equal($("data").value,defaults.data);
-  $("exports").value="E:/报表/";
+  $("exports").value=mac?"/Users/test/报表 /输出/":"E:/报表/";
   fail=true;
   $("accept").click();await next();
   assert.equal($("detail").className,"error");
@@ -43,7 +45,9 @@ async function checkLocations(install){
   $("accept").click();$("accept").click();await next();
   const saves=calls.filter(c=>c.command==="save_locations");
   assert.equal(saves.length,2);
-  assert.equal(saves[1].args.storage.exports,"E:\\报表");
+  assert.equal(saves[1].args.storage.exports,mac?"/Users/test/报表 /输出":"E:\\报表");
+  assert.equal(saves[1].args.storage.data,defaults.data);
+  assert.equal(saves[1].args.target,program);
   assert.equal($("accept").disabled,true);
   if(install){
     assert.equal($("line").hidden,false);
@@ -58,6 +62,7 @@ async function checkLocations(install){
 (async()=>{
 await checkLocations(true);
 await checkLocations(false);
+await checkLocations(false,true);
 console.log("PASS installer and storage controls, browse/cancel, reset, error recovery, submit guard, Escape");
 const dom=new JSDOM(read("index.html"),{url:"http://127.0.0.1:19915/",runScripts:"outside-only",virtualConsole:new VirtualConsole()});
 const w=dom.window,doc=w.document,$=id=>doc.getElementById(id);
@@ -68,6 +73,7 @@ w.ResizeObserver=class {
   observe(el){if(el===$("modelPopover"))layout=this.callback}
 };
 w.__d4Launch="test-only";
+w.__d4Version=require("../package.json").version;
 w.fetch=async(p,o)=>{calls.push(p);return {ok:true,json:async()=>({})}};
 w.eval(read("desktop.js"));
 assert.equal(w.d4Desktop.providerLabel("desktop-d00d0000",[],{provider:"desktop-d00d0000",base_url:"http://localhost:11434/v1"}),"本地模型");

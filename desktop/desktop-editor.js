@@ -15,6 +15,7 @@ import {
   closeBracketsKeymap,
   acceptCompletion,
   closeCompletion,
+  startCompletion,
 } from "@codemirror/autocomplete";
 import { bracketMatching, HighlightStyle, syntaxHighlighting, ensureSyntaxTree, indentOnInput } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
@@ -93,6 +94,7 @@ export function mountEditor(parent, tab, actions) {
             },
             {
               key: "Alt-Shift-f",
+              mac: "Cmd-Shift-f",
               run: () => {
                 tab.commands.format();
                 return true;
@@ -105,6 +107,7 @@ export function mountEditor(parent, tab, actions) {
                 return true;
               },
             },
+            { mac: "Cmd-i", run: startCompletion },
             { key: "Tab", run: acceptCompletion },
           ]),
         ),

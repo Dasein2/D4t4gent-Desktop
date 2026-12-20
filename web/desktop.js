@@ -3,15 +3,21 @@
   "use strict";
   const token = window.__d4Launch;
   const child = window.__d4Window || "";
+  const mac = window.__d4Platform === "macos";
+  const version = window.__d4Version;
   let workspace, mcp;
   delete window.__d4Launch;
   delete window.__d4Window;
+  delete window.__d4Platform;
+  delete window.__d4Version;
   const $ = id => document.getElementById(id);
   const root = document.documentElement;
+  root.dataset.desktopPlatform = mac ? "macos" : "windows";
   const headers = () => ({ authorization: "Bearer " + token });
   const path = {
     close: "M6 6l12 12M18 6 6 18", minimize: "M5 12h14", maximize: "M5 5h14v14H5Z",
     restore: "M8 8V5h11v11h-3M5 8h11v11H5Z", more: "M4 6h16M4 12h16M4 18h16",
+    macMenu: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0ZM7.5 12h.2M12 12h.2M16.5 12h.2",
     next: "M4 12h16m-6-6 6 6-6 6", back: "M20 12H4m6-6-6 6 6 6", check: "m4 12 5 5L20 6",
     quit: "M12 3v9M6.5 5.6a9 9 0 1 0 11 0",
     folder: "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18",
@@ -119,19 +125,21 @@
     const buttons = document.createElement("div");
     buttons.className = "d-controls";
     const control = (id, title, symbol) => `<button type="button" class="ghost" id="${id}" aria-label="${title}" title="${title}">${icon(symbol)}</button>`;
-    buttons.innerHTML = control("dMenu","应用菜单","more") + control("dMin","最小化","minimize")
-      + control("dMax","最大化","maximize") + control("dClose","收起到系统托盘","close");
+    buttons.innerHTML = control("dMenu","应用菜单",mac ? "macMenu" : "more");
+    if (!mac) buttons.insertAdjacentHTML("beforeend", control("dMin","最小化","minimize")
+      + control("dMax","最大化","maximize") + control("dClose",child ? "关闭此窗口" : "收起到系统托盘","close"));
     head.append(buttons);
-    $("btnCommands").textContent = "Ctrl K";
-    $("btnCommands").title = "命令面板 Ctrl + K";
+    $("btnCommands").textContent = mac ? "⌘ K" : "Ctrl K";
+    $("btnCommands").title = mac ? "命令面板 ⌘ K" : "命令面板 Ctrl + K";
     const menu = document.createElement("div");
     menu.id = "dMenuList"; menu.hidden = true;
-    menu.innerHTML = `<div class="d-version">D4t4gent <span>Windows · 0.1.2</span></div>
+    menu.innerHTML = `<div class="d-version">D4t4gent <span></span></div>
       <button id="dGuide">${icon("steps")}设置向导</button>
       <button id="dMcp">${icon("plug")}MCP 服务</button>
       <button id="dLocations">${icon("folder")}存储位置</button>
-      <button id="dTray">${icon("down")}收起到托盘</button>
+      <button id="dTray">${icon("down")}${mac ? "隐藏工作台" : "收起到托盘"}</button>
       <button id="dQuit">${icon("quit")}退出应用</button>`;
+    menu.querySelector(".d-version span").textContent = (mac ? "macOS" : "Windows") + (version ? " · " + version : "");
     head.append(menu);
     $("dMenu").setAttribute("aria-controls",menu.id);
     function toggle(open) {
@@ -146,31 +154,44 @@
     }, true);
     document.addEventListener("keydown", e => {
       if (e.key === "Escape" && !menu.hidden) { e.preventDefault(); toggle(false); $("dMenu").focus(); }
-      if (e.key === "F5" || (e.ctrlKey && ["r","p","u"].includes(e.key.toLowerCase()))) e.preventDefault();
+      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && ["r","p","u"].includes(e.key.toLowerCase()))) e.preventDefault();
     });
     menu.addEventListener("focusout", e => { if (e.relatedTarget && !menu.contains(e.relatedTarget) && e.relatedTarget !== $("dMenu")) toggle(false); });
     menu.addEventListener("click",() => toggle(false));
-    $("dMin").onclick = () => action("minimize");
-    $("dMax").onclick = () => action("maximize");
-    $("dClose").onclick = $("dTray").onclick = () => action("hide");
+    $("dTray").onclick = () => action("hide");
     if (child) {
       $("dTray").hidden = $("dQuit").hidden = true;
-      $("dClose").title = "关闭此窗口";
-      $("dClose").setAttribute("aria-label", "关闭此窗口");
-      $("dClose").onclick = async () => {
-        if (workspace?.dirty() && !await confirm("放弃此窗口尚未保存的 SQL 草稿并关闭窗口？")) return;
-        await action("close");
-      };
-      window.addEventListener("d4-request-close", () => $("dClose").click());
+      window.addEventListener("d4-request-close", requestClose);
     }
+    if (mac) window.addEventListener("d4-close-tab", () => {
+      if (document.querySelector("dialog[open],#dSetup,.db-popup")) return;
+      if (workspace) workspace.closeActive();
+      else void requestClose();
+    });
     $("dGuide").onclick = () => void setup(ctx);
     $("dMcp").onclick = () => openMcp();
     $("dLocations").onclick = () => action("locations");
+    let checkingQuit = false;
     $("dQuit").onclick = async () => {
-      await workspace?.flushDraftState();
-      if (ctx.state.taskId && !await confirm("退出应用将停止正在进行的分析。仍要退出吗？")) return;
-      await persist(); await action("quit");
+      if (checkingQuit) return;
+      checkingQuit = true;
+      try {
+        await workspace?.flushDraftState();
+        if (ctx.state.taskId) {
+          if (mac) await action("restore");
+          if (!await confirm("退出应用将停止正在进行的分析。仍要退出吗？")) return;
+        }
+        await persist(); await action("quit");
+      } finally { checkingQuit = false; }
     };
+    if (mac && !child) window.addEventListener("d4-request-quit", e => {
+      e.preventDefault();
+      $("dQuit").click();
+    });
+    if (mac) return; // AppKit owns the title bar, traffic lights, dragging and full screen.
+    $("dMin").onclick = () => action("minimize");
+    $("dMax").onclick = () => action("maximize");
+    $("dClose").onclick = requestClose;
     const dragTarget = el => !el.closest("button,a,input,#dMenuList,dialog");
     head.addEventListener("mousedown", e => {
       if (e.button === 0 && dragTarget(e.target) && e.detail === 1) { e.preventDefault(); void action("drag"); }
@@ -185,6 +206,17 @@
       $("dMax").innerHTML = icon(max ? "restore" : "maximize");
     }
     window.addEventListener("resize",resize); resize();
+  }
+
+  let checkingClose = false;
+  async function requestClose() {
+    if (!child) return action("hide");
+    if (checkingClose) return;
+    checkingClose = true;
+    try {
+      if (workspace?.dirty() && !await confirm("放弃此窗口尚未保存的 SQL 草稿并关闭窗口？")) return;
+      await action("close");
+    } finally { checkingClose = false; }
   }
 
   function editMenu() {
@@ -477,8 +509,16 @@
       return false;
     }
     for (const [k,v] of Object.entries(values)) if (prefKey.test(k)) localStorage.setItem(k,v);
-    root.classList.toggle("dark",localStorage.getItem("data-agent-theme")==="dark");
-    windowFrame(ctx); editMenu(); fitModelMenus();
+    const appearance = mac && window.matchMedia?.("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      const saved = localStorage.getItem("data-agent-theme");
+      root.classList.toggle("dark", saved ? saved === "dark" : !!appearance?.matches);
+    };
+    applyTheme();
+    if (appearance) appearance.addEventListener("change", applyTheme);
+    windowFrame(ctx);
+    if (!mac) editMenu();
+    fitModelMenus();
     document.title = "D4t4gent";
     // Only write on preference changes, never on a background polling timer.
     const set = Storage.prototype.setItem, remove = Storage.prototype.removeItem;
@@ -492,7 +532,7 @@
     if (!child && localStorage.getItem(doneKey)!=="done") await setup(ctx);
     if (ctx.openSession) {
       const { createWorkspace } = await import("/desktop-workspace.js");
-      workspace = createWorkspace(ctx, { toast, confirm, child });
+      workspace = createWorkspace(ctx, { toast, confirm, child, mac, requestClose });
       mcp = import("/desktop-mcp.js").then(({ createMcp }) => createMcp(ctx, { confirm, headers, child }));
       void mcp.catch(() => toast("MCP 设置加载失败，请重新打开桌面应用。"));
       if (ctx.state.sessionId && ctx.state.session) workspace.analysis(ctx.state.session);
@@ -502,5 +542,5 @@
     return true;
   }
   const openMcp = id => { void mcp?.then(p => p.open(id)).catch(() => toast("无法打开 MCP 设置。")); };
-  window.d4Desktop = Object.freeze({headers, start, confirm, prompt, toast, providerLabel, openMcp, get workspace() { return workspace; }});
+  window.d4Desktop = Object.freeze({headers, start, confirm, prompt, toast, providerLabel, openMcp, mac, get workspace() { return workspace; }});
 })();
