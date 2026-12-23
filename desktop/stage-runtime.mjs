@@ -27,6 +27,8 @@ export function stageRuntime(root, runtime, deps, platform) {
           if (platform === "win32" && /\/native\/win32\/prebuilds\/win32-arm64(?:\/|$)/.test(name)) return false;
         }
         if (folder === "web" && /^(?:accounts\.html|admin-console\.|presentation\/(?!dist($|\/)))/.test(name)) return false;
+        if (folder === "web" && name.startsWith("presentation/dist/") &&
+            !/^presentation\/dist\/(?:index|desktop-editor|desktop-format|interactive-worker|web-worker|iui|iui-icons|bound-charts)\.js$/.test(name)) return false;
         if (folder === "dist" && /^(account-cli|server)\.js$/.test(name)) return false;
         if (lstatSync(file).isSymbolicLink()) throw Error("Unexpected symlink in " + folder + "/" + name);
         return true;

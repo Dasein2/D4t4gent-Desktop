@@ -18,7 +18,7 @@ it("always exposes analysis and management tools and gates workspace tools and E
     selectTools(catalog, capabilities).map((t) => t.name).sort();
   const base = names(caps);
   assert.deepEqual(base, [
-    "analysis_diagram", "analysis_plan", "analysis_review", "ask_user", "catalog_overview", "catalog_search", "chart_archive", "chart_create", "chart_list", "chart_revise",
+    "analysis_diagram", "analysis_plan", "ask_user", "catalog_overview", "catalog_search",
     "data_profile", "erd_create", "job_cancel", "job_get", "object_describe", "query_execute", "query_explain",
     "result_compute", "result_read", "result_transform", "session_info", "snapshot_create", "snapshot_drop", "snapshot_list",
   ]);
@@ -35,7 +35,7 @@ it("always exposes analysis and management tools and gates workspace tools and E
 
 function tool(name: string, db: Partial<ToolRuntime["db"]>) {
   return createDatabaseTools({
-    db, budgets: { maxTurns: 10, maxQueries: 20, cellChars: 200 }, currentTaskId: () => "task_fixture", taskStatus: () => ({}),
+    db, budgets: { cellChars: 200 }, currentTaskId: () => "task_fixture", taskStatus: () => ({}),
   } as unknown as ToolRuntime).find((t) => t.name === name)!;
 }
 
@@ -77,7 +77,7 @@ it("uses the selected task database for table discovery and honors explicitly qu
     describeMany: async (objects: Array<{schema?: string}>) => { schemas.push(...objects.map(o => o.schema)); return []; },
   };
   const tools = createDatabaseTools({ db, targetScope: () => scope, currentTaskId: () => "fixture", taskStatus: () => ({}),
-    budgets: { maxTurns: 10, maxQueries: 20, cellChars: 200 } } as unknown as ToolRuntime);
+    budgets: { cellChars: 200 } } as unknown as ToolRuntime);
   const call = (name: string, args: object) => tools.find(t => t.name === name)!.execute("call", args, undefined, undefined, {} as never);
   await call("catalog_search", {});
   await call("object_describe", { objects: [{ name: "orders" }, { schema: "accounting", name: "orders" }] });
@@ -174,7 +174,7 @@ it("blocks identical failed exploration and allows only one field/dialect correc
       throw new AppError(sql.includes("denied") ? "SQL_SCOPE_VIOLATION" : sql.includes("field") ? "SQL_FIELD_ERROR" : "SQL_DIALECT_ERROR", "fixture rejection");
     },
   };
-  const execute = createDatabaseTools({ db, budgets: { maxTurns: 10, maxQueries: 20, cellChars: 200 }, currentTaskId: () => task, taskStatus: () => ({}) } as unknown as ToolRuntime).find(t => t.name === "query_execute")!.execute;
+  const execute = createDatabaseTools({ db, budgets: { cellChars: 200 }, currentTaskId: () => task, taskStatus: () => ({}) } as unknown as ToolRuntime).find(t => t.name === "query_execute")!.execute;
   const run = async (sql: string) => (await execute("call", { sql }, undefined, undefined, {} as never)).details as { code: string; source_blocked?: boolean };
   assert.equal((await run("SELECT denied")).code, "SQL_SCOPE_VIOLATION");
   assert.equal((await run("  SELECT denied ; ")).source_blocked, true);

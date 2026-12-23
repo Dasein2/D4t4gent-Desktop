@@ -49,6 +49,7 @@ try {
     analysisWorkspace: true,
     analysisSkills: true,
     presentation: true,
+    intelligentUI: true,
     uiEvents: true,
     leanTools: true,
     pythonSandbox: undefined,
@@ -64,8 +65,6 @@ try {
   app.adminPassword = randomUUID() + randomUUID();
   app.allowPrivateNetwork = true;
   app.measureTools = true;
-  app.budgets.maxTurns = 10;
-  app.budgets.maxQueries = 18;
   app.budgets.taskTimeoutMs = 115000;
   app.budgets.queryTimeoutMs = 10000;
   stage = "config";
@@ -160,7 +159,7 @@ try {
           (!["resume", "reuse"].includes(id) ||
             (!t.source_requests?.source_select?.count &&
               t.deliveries?.local?.length)) &&
-          (id !== "statistics" || !!t.analysis_review);
+          (id !== "statistics" || (t.evidence_status === "sourced" && t.result_sources?.length > 0));
     if (!ok) failures.push(id);
     const result = {
       id,
@@ -169,7 +168,7 @@ try {
       evidence: t.evidence_status,
       status: t.status,
       err: t.error ? safeErr(t.error) : null,
-      review: t.analysis_review?.status,
+      sources: t.result_sources?.length,
       ms: t.execution_ms,
       turns: t.turns,
       tools: calls.map((e) =>
@@ -217,43 +216,51 @@ try {
   const b = await run(
     s,
     "dashboard",
-    "按地区汇总 public.orders 中 status=paid 的 amount 总额，按金额降序。请做一个有地区筛选、最高地区指标、柱状图和明细表的交互式仪表板，列出三个地区的金额和准确的证据。",
+    "按地区汇总 public.orders 中 status=paid 的 amount 总额，按金额降序。用同一份查询结果做一个可点选地区的交互式柱状图和明细表，列出三个地区的金额和准确的证据。",
   );
   if (b.surface_id) {
-    stage = "filter";
+    stage = "selection";
     try {
       const before = await svc.readPresentation(b.id, owner);
-      const spec = svc.history.presentation(b.id, owner).spec;
-      const control = spec.components.find((c) => c.component === "Select");
+      const { live, tables } = before.messages[0].createSurface.dataModel;
+      const bar = live.web.flatMap((block) => block.iui ? block.figures : [])
+        .find((f) => f.kind === "bar" && f.dataset === 0 && !f.fallback);
+      assert.ok(bar, "Expected a selectable IUI bar chart on the primary result");
+      const table = tables[0];
+      assert.ok(b.result_sources.includes(table.id));
+      const region = table.fields.indexOf(bar.x);
+      const selected = table.rows.findIndex((row) => row[region] === "华东");
+      assert.ok(selected >= 0, "Expected 华东 in the chart data");
       const base = s.db.snapshot().queries.used;
       const n = s.listTasks().length;
       const request = {
-        action: "filter",
+        action: "state",
         surface_id: b.surface_id,
         revision: before.revision,
-        idempotency_key: "filter-qa-01",
-        component_id: control?.id,
-        value: "华东",
+        idempotency_key: "selection-qa-01",
+        values: { selected },
       };
       const after = await svc.interactPresentation(b.id, owner, request);
       const replay = await svc.interactPresentation(b.id, owner, request);
       const read = await svc.readPresentation(b.id, owner);
-      assert.equal(read.view.filters[control.id], "华东");
+      assert.equal(read.view.inputs.selected, selected);
+      assert.equal(after.revision, before.revision + 1);
+      assert.equal(read.revision, after.revision);
       assert.ok(replay.replayed);
       assert.equal(s.db.snapshot().queries.used, base);
       assert.equal(s.listTasks().length, n);
-      log("filter", {
-        components: spec.components.map((c) => c.component),
+      log("selection", {
+        chart: bar.kind,
         before: before.revision,
         after: after.revision,
         replay: replay.replayed,
-        filter: read.view.filters[control.id],
+        selected: read.view.inputs.selected,
         queries: s.db.snapshot().queries.used - base,
         newTasks: s.listTasks().length - n,
       });
     } catch (e) {
-      failures.push("filter");
-      log("filterError", safeErr(e));
+      failures.push("selection");
+      log("selectionError", safeErr(e));
     }
   }
   if (b.results.length && b.status === "succeeded")

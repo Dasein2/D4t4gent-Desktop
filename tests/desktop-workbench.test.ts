@@ -200,6 +200,20 @@ test(
       assert.equal((await fetch(base + "/desktop/windows/main/dirty", post)).status, 204);
       assert.equal((await fetch(base + "/desktop/windows/main/clean", post)).status, 204);
       assert.equal((await fetch(base + "/desktop/windows/main/retry", post)).status, 404);
+      const tableSpec = {
+        kind: "table", name: "events", schema: "demo",
+        filters: [
+          { column: "id", op: "=", value: "1" },
+          { column: "id", op: "=", value: "2", join: "OR" },
+        ],
+      };
+      const opening = new Promise<string>((resolve) => { resolveAction = resolve; });
+      const handoff = fetch(base + "/desktop/windows", { ...post, body: JSON.stringify(tableSpec) });
+      const url = base + "/desktop/windows/" + (await opening).slice(5);
+      assert.deepEqual(await (await fetch(url, { headers })).json(), tableSpec);
+      assert.equal((await handoff).status, 204);
+      tableSpec.filters[1]!.join = "XOR";
+      assert.equal((await fetch(base + "/desktop/windows", { ...post, body: JSON.stringify(tableSpec) })).status, 400);
       for (const previousOffsets of [[-1], [1.5], Array(257).fill(1)]) {
         const body = JSON.stringify({ kind: "table", name: "events", schema: "demo", previousOffsets });
         assert.equal((await fetch(base + "/desktop/windows", { ...post, body })).status, 400);
@@ -270,6 +284,21 @@ test(
       assert.equal(last.hasMore, false);
       const filtered = await read({ ...page, filters: [{ column: "region", op: "=", value: "O'Brien" }] });
       assert.equal(filtered.rows.length, 1);
+      // SQL precedence includes O'Brien even though its id does not meet the last condition.
+      const filters = [
+        { column: "region", op: "=", value: "O'Brien" },
+        { column: "region", op: "=", value: "east", join: "OR" },
+        { column: "id", op: ">", value: "9007199254741211" },
+      ];
+      const mixed = await read({ ...page, limit: 2, filters });
+      assert.deepEqual(mixed.rows.map((row: string[]) => row[0]), ["9007199254740993", "9007199254741212"]);
+      assert.equal(mixed.hasMore, true);
+      const tail = await read({ ...page, limit: 2, filters, offset: 2, after: mixed.cursor });
+      assert.deepEqual(tail.rows.map((row: string[]) => row[0]), ["9007199254741213"]);
+      assert.equal(tail.hasMore, false);
+      assert.match(tail.editorSql, /WHERE \([\s\S]+ OR [\s\S]+ AND [\s\S]+\)\s+AND "id" > '9007199254741212'/);
+      await read({ ...page, filters: [filters[0], { ...filters[1], join: "OR TRUE --" }] }, 400);
+      await read({ ...page, filters: [filters[0], { ...filters[1], column: "email" }] }, 400);
       const untrusted = await read({ ...page, filters: [{ column: "region", op: "=", value: "x' OR 1=1 --" }] });
       assert.equal(untrusted.rows.length, 0);
       await read({ ...page, filters: [{ column: "email", op: "=", value: "private-local" }] }, 400);

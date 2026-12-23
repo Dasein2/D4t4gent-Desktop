@@ -18,6 +18,33 @@ const operators = [
   ["notNull", "非 NULL"],
 ];
 
+// Removing the first row also removes the connector that used to precede the new first row.
+export function withoutFilter(filters, index) {
+  const next = filters.filter((_, i) => i !== index);
+  if (next[0]?.join) {
+    next[0] = { ...next[0] };
+    delete next[0].join;
+  }
+  return next;
+}
+
+function filterJoin(filter, index) {
+  const button = btn(null, "", () => {
+    filter.join = filter.join === "OR" ? "AND" : "OR";
+    update();
+  });
+  button.classList.add("db-filter-join");
+  function update() {
+    const value = filter.join ?? "AND";
+    button.textContent = value;
+    button.dataset.join = value;
+    button.title = value === "AND" ? "且，切换为 OR（或）" : "或，切换为 AND（且）";
+    button.setAttribute("aria-label", `${value}，条件 ${index} 和 ${index + 1} 的关系，${button.title}`);
+  }
+  update();
+  return button;
+}
+
 export function editFilters(tab, initial, apply) {
   const columns = tab.data.columns.filter((c) => !c.masked);
   const opts = columns.map((c) => c.name);
@@ -27,9 +54,11 @@ export function editFilters(tab, initial, apply) {
   if (initial && filters.length < 12) filters.push(initial);
   if (!filters.length) filters.push(fresh());
   const list = box("db-filters");
+  const hint = el("small", "db-filter-hint", "点击 AND / OR 切换关系，AND 优先计算。");
   const add = btn("add", "添加条件", () => {
     filters.push(fresh());
     render();
+    list.lastElementChild.querySelector("select").focus();
   });
   const reset = btn(null, "清除全部", () => {
     filters = [];
@@ -47,10 +76,12 @@ export function editFilters(tab, initial, apply) {
   );
   function render() {
     list.replaceChildren();
+    hint.hidden = filters.length < 2;
     add.disabled = filters.length >= 12;
     reset.disabled = !filters.length;
     if (!filters.length) list.append(el("p", "db-note", "应用后将清除全部筛选条件。"));
     filters.forEach((f, i) => {
+      if (i > 0) list.append(filterJoin(f, i));
       const input = field("筛选值", f.value);
       input.maxLength = 4096;
       input.oninput = () => {
@@ -70,7 +101,6 @@ export function editFilters(tab, initial, apply) {
       list.append(
         box(
           "db-line",
-          el("small", null, i ? "且" : "当"),
           col,
           op,
           input,
@@ -78,8 +108,9 @@ export function editFilters(tab, initial, apply) {
             "close",
             "",
             () => {
-              filters.splice(i, 1);
+              filters = withoutFilter(filters, i);
               render();
+              (list.querySelectorAll(".db-line button")[Math.min(i, filters.length - 1)] ?? add).focus();
             },
             "移除条件 " + (i + 1),
           ),
@@ -93,6 +124,7 @@ export function editFilters(tab, initial, apply) {
     box(
       "db-filter-body",
       list,
+      hint,
       box(
         "db-line",
         add,

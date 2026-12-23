@@ -123,7 +123,7 @@ function appConfig(dataDir: string, mode: Mode): AppConfig {
     host: "127.0.0.1", port: 0, apiToken: "", dataDir, sessionTtlMs: 600_000, maxSessions: 1,
     allowPrivateNetwork: true, allowModelEdit: false, env: "development",
     model: { provider: "unused", modelId: "unused", thinkingLevel: "off" },
-    budgets: { maxTurns: 1, maxQueries: 61, taskTimeoutMs: 60_000, queryTimeoutMs: 15_000, maxQueryTimeoutMs: 15_000,
+    budgets: { taskTimeoutMs: 60_000, queryTimeoutMs: 15_000, maxQueryTimeoutMs: 15_000,
       maxResultRows: 2_000, previewRows: 1, cellChars: 200, maxResultBytes: 4_000_000, maxDatasets: 0,
       maxChartRows: 2_000, maxChartCells: 2_000, maxArtifactsPerTask: 1 },
     analysis: { preflight: mode === "plan" ? "enforce" : "warn" },

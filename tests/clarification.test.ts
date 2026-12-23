@@ -53,7 +53,7 @@ for (const engine of ["postgres", "mysql", "doris", "starrocks"] as const) {
       features: { cancel: true, explain: true, explainAnalyze: false, streaming: true } };
     DbSession.open = async ({ results }) => ({
       id: `sess_${engine}`, capabilitiesView: caps, engineProfile: profile, scopesView: ["fixture"],
-      touch() {}, snapshot: () => ({ session_id: `sess_${engine}`, engine, database: "fixture", status: "ready", capabilities: caps, queries: { used, limit: 60 } }),
+      touch() {}, snapshot: () => ({ session_id: `sess_${engine}`, engine, database: "fixture", status: "ready", capabilities: caps, queries: { used } }),
       close: async () => {}, cancel: async () => true,
       listResults: () => results.listBySession(`sess_${engine}`),
       observeOperations: (_: unknown, run: () => Promise<void>) => run(),
@@ -104,7 +104,7 @@ for (const engine of ["postgres", "mysql", "doris", "starrocks"] as const) {
         send({ role: "assistant", tool_calls: tools }, null); send({}, "tool_calls");
       } else {
         const tally = submittedSql.at(-1) === paidSql ? 2 : 3;
-        const answer = lastUser.includes(iterativeGoal) || lastUser === "等我确认，但只剩一轮"
+        const answer = lastUser.includes(iterativeGoal)
           ? "仍有口径待确认，暂无法给出正式数字。"
           : `按${tally === 2 ? "支付" : "下单"}时间统计，共 ${tally} 笔订单。`;
         send({ role: "assistant", content: answer }, null); send({}, "stop");
@@ -126,7 +126,9 @@ for (const engine of ["postgres", "mysql", "doris", "starrocks"] as const) {
         assert.equal(res.status, status, JSON.stringify(data));
         return data;
       };
-      const task = session.submit(goal, { maxTurns: 4 });
+      const submitted = await request(`/v1/sessions/${session.id}/tasks`, 202, { goal, max_turns: 1 });
+      assert.ok(!("max_turns" in submitted.task));
+      const task = session.getTask(submitted.task.id);
       const path = `/v1/tasks/${task.id}`;
       await until(() => task.status === "waiting_for_user" || !!task.finished_at, 9_000);
       assert.equal(task.status, "waiting_for_user", JSON.stringify(task.error));
@@ -169,7 +171,7 @@ for (const engine of ["postgres", "mysql", "doris", "starrocks"] as const) {
       assert.equal(service.history.getTask(task.id, "alice").clarifications?.[0]?.answer?.text, engine === "mysql" ? answer.text : "按支付时间");
 
       if (engine === "mysql") {
-        const followUp = session.submit("等我确认时间字段和月份", { maxTurns: 4 });
+        const followUp = session.submit("等我确认时间字段和月份");
         await until(() => followUp.status === "waiting_for_user");
         const followUpPath = `/v1/tasks/${followUp.id}/answer`;
         const first = followUp.clarifications![0]!;
@@ -185,7 +187,7 @@ for (const engine of ["postgres", "mysql", "doris", "starrocks"] as const) {
         assert.deepEqual(submittedSql, [paidSql, createdSql]);
         assert.match(followUp.answer!, /按下单时间.*3 笔/);
 
-        const iterative = session.submit(iterativeGoal, { maxTurns: 15 });
+        const iterative = session.submit(iterativeGoal);
         for (let index = 0; index < 8; index++) {
           await until(() => !!iterative.finished_at || (iterative.status === "waiting_for_user" && iterative.clarifications?.length === index + 1));
           assert.equal(iterative.status, "waiting_for_user", JSON.stringify(iterative.error));
@@ -200,12 +202,7 @@ for (const engine of ["postgres", "mysql", "doris", "starrocks"] as const) {
         assert.equal(iterative.clarifications?.length, 8);
         assert.match(iterative.answer!, /无法给出正式数字/);
         assert.ok(service.broker.list(iterative.id).some(event => event.type === "tool_finished" &&
-          event.data.tool === "ask_user" && event.data.error_code === "TASK_BUDGET_EXCEEDED"));
-
-        const noRoom = session.submit("等我确认，但只剩一轮", { maxTurns: 2 });
-        await until(() => !!noRoom.finished_at);
-        assert.equal(noRoom.clarifications, undefined);
-        assert.match(noRoom.answer!, /无法给出正式数字/);
+          event.data.tool === "ask_user" && event.data.error_code === "CLARIFICATION_LIMIT_REACHED"));
       }
 
       if (engine === "postgres") {

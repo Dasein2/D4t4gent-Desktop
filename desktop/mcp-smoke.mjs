@@ -35,8 +35,8 @@ const timeout = setTimeout(() => {
   child?.kill();
   void browser?.close();
 }, 120_000);
-const shot = async name => {
-  if (shots) await page.screenshot({ path: join(shots, name + ".png"), animations: "disabled" });
+const shot = async (name, target = page) => {
+  if (shots) await target.screenshot({ path: join(shots, name + ".png"), animations: "disabled" });
 };
 async function start() {
   token = randomBytes(32).toString("hex");
@@ -156,13 +156,23 @@ try {
   if (await at("#dBack").isVisible()) await click("#dBack");
   await at(".db-tabs").waitFor({ timeout: 25000 });
   if (isMac) {
-    const { macWorkspace } = await import("./webkit-workspace.mjs");
+    const { macWorkspace, macAnalysis } = await import("./webkit-workspace.mjs");
     await macWorkspace(page, shot, name);
+    await macAnalysis(page, shot, session);
   }
-  await click("#dMenu");
-  await click("#dMcp");
+  const openMcp = async () => {
+    await click("#dMenu");
+    await click("#dMcp");
+  };
+  const cancel = at(".mp-foot").getByRole("button", { name: "取消", exact: true });
+  const closed = () => at(".mp-manager").waitFor({ state: "hidden" });
+  await openMcp();
   await at(".mp-art").waitFor();
   await shot("01-empty");
+  await click("#mpNew");
+  await cancel.click();
+  await closed();
+  await openMcp();
   await click("#mpService");
   await page.locator("#mpService[aria-checked=true]").waitFor();
   await click("#mpNew");
@@ -200,6 +210,23 @@ try {
   const json = await page.evaluate(() => navigator.clipboard.readText());
   const entry = Object.values(JSON.parse(json).mcpServers)[0];
   await page.keyboard.press("Escape");
+  // Cancel should dismiss the manager, including when no fields have changed.
+  assert.ok(await at("#mpSave").isDisabled());
+  await cancel.click();
+  await closed();
+  await openMcp();
+  const documentGrant = at(".mp-doc-list label").filter({ hasText: "订单金额" }).locator("input");
+  await documentGrant.uncheck();
+  await cancel.click();
+  await at(".d-ask").getByText(/放弃尚未保存的 MCP 授权更改/).waitFor();
+  await click('.d-ask [value="cancel"]');
+  assert.ok(await at(".mp-manager").isVisible());
+  assert.equal(await documentGrant.isChecked(), false);
+  await cancel.click();
+  await click('.d-ask [value="ok"]');
+  await closed();
+  await openMcp();
+  assert.ok(await documentGrant.isChecked());
   await connect(entry);
   await page.locator(".mp-client-state").getByText("已连接").waitFor();
   const { assets } = (await client.callTool({ name: "list_assets", arguments: {} })).structuredContent;
@@ -254,8 +281,7 @@ try {
     (await client.callTool({ name: "read_document", arguments: { ...asset, document_id: shared.document_id } }))
       .isError
   );
-  await click("#dMenu");
-  await click("#dMcp");
+  await openMcp();
   await page.getByText("已更新，需重选", { exact: true }).waitFor();
   assert.equal(await at(".mp-doc-list input:checked").count(), 0);
   await shot("09-document-revision");
@@ -304,7 +330,7 @@ try {
   assert.notEqual(docs.documents[0].revision, shared.revision);
   await api("/v1/desktop/mcp/service", "PUT", { enabled: false, revision: state.revision });
   console.log(
-    "PASS MCP UI, clipboard, approval, precise SQL, narrow windows, per-client document revisions and restart"
+    "PASS MCP UI, cancel and discard, clipboard, approval, precise SQL, narrow windows, per-client document revisions and restart"
   );
 } catch (error) {
   console.error("Browser errors", errors);

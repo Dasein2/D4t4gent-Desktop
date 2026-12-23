@@ -26,7 +26,7 @@ function dorisRow(privs: {
   workload?: string | null;
 }): unknown[] {
   return [
-    "'analyst_ro'@'%'",
+    "'lihaoyang'@'%'",
     "",
     "Yes",
     "",

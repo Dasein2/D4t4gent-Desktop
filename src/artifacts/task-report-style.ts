@@ -42,6 +42,8 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--
 .right{display:flex;justify-content:flex-end;gap:3px 12px;white-space:nowrap;text-align:right;align-items:baseline;font-size:13px}.right b{font-weight:550}
 .state{color:var(--ok);font-size:12px}[data-issue] .state,[data-issue] .step p,.span em{color:var(--red)}
 .record{padding:12px 0;border-bottom:1px solid var(--rule)}.record summary{font-weight:550}.record small{margin-left:10px}.record p{margin-top:7px}
+.query button{font-size:12px;color:var(--sub);margin:4px 0}
+.query pre{margin:4px 0 12px;line-height:1.65;tab-size:2;color:inherit}
 pre{background:var(--surface);padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px}
 .time-lead strong{font-size:29px;margin-left:6px}.stack,.rail{background:var(--surface);height:12px;display:flex;border-radius:5px;overflow:hidden}.stack{height:16px;margin:16px 0}
 .model{background:#4476e9}.tool{background:#139886}.wait,.clarification{background:#e3a23b}.source,.compaction{background:#9376d8}.other{background:#94a4b9}

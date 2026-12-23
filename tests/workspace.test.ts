@@ -43,7 +43,7 @@ it("marks an invalidated database connection unavailable and rejects queued work
   } finally { await cleanup(app); }
 });
 
-it("keeps idle Doris alive without extending expiry, competing with SQL, or spending query budget", async () => {
+it("keeps idle Doris alive without extending expiry, competing with SQL, or counting a query", async () => {
   const app = await testConfig();
   const db = new (DbSession as any)("sess_heartbeat", { engine: "doris" }, app, {}) as DbSession;
   const internals = db as any;

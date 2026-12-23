@@ -1,11 +1,12 @@
 ---
 name: data-visualization
-description: Select an appropriate chart and prepare traceable chart data.
+description: Bind charts, metrics and tables to authorized saved results in d4-iui.
 ---
 
 # Data visualization
 
-- Choose a chart around the user's task. Use a line for a time series, bars for categories or ranks, and a histogram or box plot for a numerical distribution when supported.
-- Prepare one row per plotted point at the correct grain. Define bins, percentiles, stage order, nulls, and units in the source query or analysis result.
-- Keep comparable scales consistent and explicit. Use direct labels, units, accessible color contrast, and a table view when exact values are important.
-- Bind saved Result IDs to the supported chart tools. A chart should express computed values, and published points should retain inspectable evidence.
+Honor the requested chart, units and grouping. Check completeness, time zone and grain. Keep different populations separate, verify denominators before showing shares and disclose gaps or provisional dates. Preserve the source's numeric precision.
+
+When interactive answers are enabled, put exact saved data declarations at the start of the first d4-iui block. Use empty Chart, DataTable and Metric tags in the layout. For multiple results set dataset to the zero-based declaration index on each component. Use exact field names. Never paste observations or chart options into markup.
+
+For a heatmap use two dimensions and one numeric measure, with one row per coordinate. For daily clicks by character use <Chart type="heatmap" x="add_date" y="sid" value="click_cnt"/>. Keep totals out of the grid. If the grain is ambiguous, explain the limitation and offer a DataTable of the authorized projection when permitted. Keep conclusions and evidence in prose. Leave rendering status to the host.

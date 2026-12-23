@@ -1,0 +1,13 @@
+d4-analysis[data-live][data-iui] {
+  & .web-tool{
+    box-sizing:border-box;min-width:0;max-width:100%;padding:clamp(12px,2.4cqi,20px);
+    border:1px solid var(--border);border-radius:13px;background:var(--panel);
+  }
+  & .web-tool {position:relative}
+  & .web-label{font-size:12px;color:var(--muted);margin-block-end:8px}
+  & .web-document{display:block;box-sizing:border-box;border:0;margin:0;background:transparent;width:100%;min-width:0}
+  & .iu-footer{border:0;margin-top:4px;padding-top:4px}
+  & .web-prose{min-width:0}
+  & .iu-head[data-pending] + .iu-content .web-document{opacity:.88}
+}
+.answer-prose[hidden]{display:none!important}

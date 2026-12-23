@@ -59,17 +59,18 @@ export function renderContextMeter(root, agent) {
   status.textContent = agent.context_compacting ? "压缩中…" : "";
 }
 
-export async function copyText(text) {
+export async function copyText(text, container = document.body) {
   try { await navigator.clipboard.writeText(text); return; } catch { /* HTTP / denied clipboard */ }
   const previous = document.activeElement;
   const selection = window.getSelection();
   const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange()) : [];
   const input = el("textarea", "clipboard-fallback");
   input.value = text;
-  document.body.append(input);
+  // Elements outside a modal dialog are inert and cannot receive the selection.
+  container.append(input);
   try {
     input.focus(); input.select();
-    if (!document.execCommand("copy")) throw new Error("复制失败，请手动选择文字复制");
+    if (document.activeElement !== input || !document.execCommand("copy")) throw new Error("复制失败，请手动选择文字复制");
   } finally {
     input.remove(); previous?.focus({ preventScroll: true });
     if (selection) { selection.removeAllRanges(); for (const range of ranges) selection.addRange(range); }

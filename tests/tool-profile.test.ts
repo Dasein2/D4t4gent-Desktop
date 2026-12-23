@@ -14,16 +14,16 @@ it("expires idle task groups, renews active ones and suppresses the unavailable 
   assert.deepEqual(projectTools(t, {lean:true, compact:false, saved:true, reviewed:false, groups:new Set(), workerUnavailable:true}), []);
 });
 
-it("exposes the dashboard shorthand before review and never mutates the full catalog", () => {
-  const list = ["presentation_publish", "analysis_review", "execute_code", "query_execute", "ask_user"].map(name => ({ name, description: "full", parameters: { full: true } }));
+it("excludes the retired review tool without exposing a dashboard tool or rewriting the original schemas", () => {
+  const list = ["analysis_review", "execute_code", "query_execute", "ask_user"].map(name => ({ name, description: "full", parameters: { full: true } }));
   const state: Projection = { lean: true, compact: true, saved: true, groups: new Set(["visuals"]), reviewed: false };
   assert.deepEqual(projectTools(list, state).map(t => t.name), ["query_execute", "ask_user"]);
   const ready = { ...state, plan: { ...plan.args, answered_at_lock: 0 } as Projection["plan"] };
   const subset = projectTools(list, ready);
-  assert.ok(JSON.stringify(subset[0]!.parameters).includes("dashboard"));
-  assert.ok(!JSON.stringify(subset[0]!.parameters).includes("components"));
-  assert.equal(projectTools(list, { ...ready, reviewed: true })[0], list[0]);
-  assert.ok(!projectTools(list.slice(3), ready).some(t => t.name === "execute_code"));
+  assert.deepEqual(subset.map(t=>t.name),["execute_code","query_execute","ask_user"]);
+  assert.equal(subset[0],list[1]);
+  assert.equal(projectTools(list, { ...ready, reviewed:true })[0], list[1]);
+  assert.ok(!projectTools(list.slice(2), ready).some(t => t.name === "execute_code"));
   assert.equal(toolFootprint({ tools: [{ unknown: true }] }), undefined);
   assert.doesNotMatch(JSON.stringify(toolFootprint({ tools: list, messages: ["private"], headers: ["private"] })), /private/);
   assert.deepEqual(toolFootprint({ tools: list })?.names, list.map(t => t.name));
@@ -40,7 +40,6 @@ it("projects group declarations only for the requesting task and measures actual
     if (turn === 0) return { name: "session_info", args: { tool_group: "management" } };
     if (turn === 1) return plan;
     if (turn === 2) return queries[0]!;
-    if (turn === 3) return { name: "analysis_review", args: { status: "supported", refs: [ids[0] + "#row=0&col=1"] } };
     return { content: "123.4500 " + ids[0] + "#row=0&col=1" };
   }, { leanTools: true });
   try {
@@ -51,11 +50,12 @@ it("projects group declarations only for the requesting task and measures actual
       assert.equal(capture.bytes, task.tool_footprint?.[i]?.schema_bytes);
       assert.equal(capture.names.length, task.tool_footprint?.[i]?.count);
     }
-    const [initial, requested, ready, , reviewed] = h.declarations;
-    assert.ok(initial!.names.includes("session_info") && !initial!.names.includes("chart_archive"));
-    assert.ok(requested!.names.includes("chart_archive"));
-    assert.ok(ready!.names.includes("presentation_publish"));
-    assert.ok(reviewed!.bytes > ready!.bytes + 5000);
+    const [initial, requested, ready, reviewed] = h.declarations;
+    assert.ok(initial!.names.includes("session_info") && !initial!.names.includes("snapshot_create"));
+    assert.ok(requested!.names.includes("snapshot_create"));
+    assert.ok(!ready!.names.includes("analysis_review"));
+    assert.ok(!reviewed!.names.includes("analysis_review"));
+    assert.ok(h.declarations.every(d=>d.names.every(name=>!/^(chart_|presentation_publish)/.test(name))));
     h.reset(1);
     await h.run("谢谢");
     assert.deepEqual(h.declarations.at(-1)!.names, initial!.names);
@@ -69,7 +69,7 @@ it("shares a bounded local reduction between HTTP, Pi and snapshots without bypa
   const h = await harness(() => ({ content: "ok" }), { leanTools: true });
   try {
     const input = await h.session.db.query("SELECT amount FROM sales");
-    // The fixture source read can include a separate budgeted preflight. Measure only the local operations.
+    // The fixture source read can include a separate preflight. Measure only the local operations.
     const beforeLocal = h.session.db.snapshot().queries.used;
     assert.ok(beforeLocal > 0);
     const first = await h.service.transformResult(input.id, h.owner, sql);

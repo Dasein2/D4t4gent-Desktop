@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 
-const charts = readFileSync(new URL("../web/charts.js", import.meta.url), "utf8");
+const charts = readFileSync(new URL("../web/answer-surface.js", import.meta.url), "utf8");
 const page = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
 
 function harness(observe = true) {
@@ -90,17 +90,10 @@ test("restoring many turns only requests nearby figures, retaining order and key
   assert.equal(loaded.length, 0);
   const [main, more] = root.children.at(-1)!.children[0]!.children;
   assert.equal(main!.attributes.get("aria-label"), "交互视图");
-  assert.equal(more!.children[0]!.textContent, "其他视图 · 2");
+  assert.equal(more, undefined);
   main!.focus();
   assert.deepEqual(loaded, ["task_99"]);
-  more!.open = true;
-  more!.ontoggle!();
-  const slots = more!.children.slice(1);
-  assert.deepEqual(slots.map(n => n.attributes.get("aria-label")), ["分析结果", "图表"]);
-  intersect([slots[1]!]);
-  intersect([slots[1]!]);
-  slots[0]!.focus();
-  assert.deepEqual(loaded, ["task_99", "art_99", "res_99"]);
+  assert.deepEqual(loaded, ["task_99"], "old charts never load alongside a program");
   await Promise.resolve();
   assert.equal(observed.size, 99);
 });
@@ -144,58 +137,13 @@ test("browsers without IntersectionObserver still load every figure after one fa
   assert.match(root.children[1]!.textContent, /无法加载/);
 });
 
-test("a trend shortcut preselects only one continuous, ascending calendar series", () => {
-  const { context } = harness();
-  const spec = { type: "line", result_id: "res_example", x: { field: "dt" }, value: { field: "amount" } };
-  const preset = (data: string[], extra = {}) => context.trendPreset({ ...spec, ...extra }, { xAxis: { type: "category", data } });
-  const valid = ["2026-12-31", "2027-01-01"];
-  assert.deepEqual({ ...preset(valid) }, { date: "dt", total: "amount" });
-  assert.equal(preset(valid, { series: { field: "scene" } }), undefined);
-  assert.equal(preset(["2026-02-28", "2026-02-29"]), undefined);
-  assert.equal(preset(["2026-12-01", "2026-12-03"]), undefined);
-  assert.equal(preset(valid.toReversed()), undefined);
-});
-
-test("large artifact tables build just one page, keep focus, and use absolute row evidence", () => {
-  const { context, document, Element } = harness();
-  const refs: string[] = [];
-  let cells = 0;
-  const charts = context.createCharts({
-    escapeHtml: String, cellToString(value: string) { cells++; return value; }, openRef: (ref: string) => refs.push(ref),
-  });
-  function tablePane(count: number) {
-    const card = charts.buildChartCard({
-      id: "art_snapshot", compiled: { renderer: "table" },
-      spec: { scope: { window: "沿用确认口径 dt >= '2026-12-01'" } },
-      data: { columns: [{ name: "项目" }], rows: Array.from({ length: count }, (_, i) => [String(i)]) },
-    }) as InstanceType<typeof Element>;
-    assert.equal(card.children[0]!.children[0]!.children[1]!.textContent, count + " 行");
-    const tools = card.children.find(n => n.className === "cc-actions")!.children[0]!;
-    assert.equal(tools.children.filter(n => n.textContent === "放大表格").length, 1);
-    assert.equal(tools.children.find(n => n.textContent === "放大表格")!.attributes.get("aria-haspopup"), "dialog");
-    return card.children.find(n => n.className === "cc-table")!;
-  }
-  const panel = tablePane(101);
-  const [previous, status, next] = panel.children[0]!.children;
-  const pane = panel.children[1]!;
-  assert.equal(pane.className, "table-pan");
-  const rows = () => pane.children[0]!.children[1]!.children;
-  assert.equal(cells, 50);
-  assert.equal(rows().length, 50);
-  assert.equal(previous!.disabled, true);
-  pane.scrollTop = 100;
-  next!.focus();
-  next!.onclick();
-  assert.equal(pane.scrollTop, 0);
-  assert.equal(status!.textContent, "51–100 / 101 行");
-  rows()[0]!.children[0]!.children[0]!.onclick();
-  next!.onclick();
-  assert.equal(rows().length, 1);
-  assert.equal(next!.disabled, true);
-  assert.equal(document.activeElement, previous);
-  rows()[0]!.children[0]!.children[0]!.onclick();
-  assert.deepEqual(refs, ["art_snapshot#row=50", "art_snapshot#row=100"]);
-  previous!.onclick();
-  assert.equal(rows()[0]!.innerHTML, "<td>50</td>");
-  assert.equal(tablePane(50).children[0]!.children[0]!.tag, "table");
+test("historical evidence keeps exact row indexes without adding any chart control", () => {
+  const {context} = harness();
+  const opened:string[]=[];
+  const files = context.createEvidenceFiles({escapeHtml:String,cellToString:String,openRef:(ref:string)=>opened.push(ref)});
+  const table = files.artifactTable({id:"art_example",data:{columns:[{name:"n",type:"int"}],rows:Array.from({length:500},(_,i)=>[i])}},100,10);
+  const body=table.children[1];
+  assert.equal(body.children.length,10);
+  body.children[0].children.at(-1).children[0].onclick();
+  assert.deepEqual(opened,["art_example#row=100"]);
 });

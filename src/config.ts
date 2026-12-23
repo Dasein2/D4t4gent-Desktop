@@ -34,8 +34,6 @@ export interface ModelConfig {
 }
 
 export interface BudgetConfig {
-  maxTurns: number;
-  maxQueries: number;
   taskTimeoutMs: number;
   /** Auto-mode fallback for PostgreSQL/MySQL when no server limit is available. */
   queryTimeoutMs: number;
@@ -46,10 +44,6 @@ export interface BudgetConfig {
   cellChars: number;
   maxResultBytes: number;
   maxDatasets: number;
-  /** Hard cap on rows loaded into a chart artifact; the chart layer never aggregates. */
-  maxChartRows: number;
-  /** Heatmap cells / cartesian points above this are refused with a TopN or bucketing hint. */
-  maxChartCells: number;
   /** Artifacts one task may produce. 0 disables the cap. */
   maxArtifactsPerTask: number;
 }
@@ -88,6 +82,8 @@ export interface AppConfig {
   /** Opt-in evaluation counters. Never store provider payloads. */
   measureTools?: boolean;
   presentation?: boolean;
+  /** Model-authored interactive answer blocks. Requires the result workspace and presentation runtime. */
+  intelligentUI?: boolean;
   /**
    * Streaming view previews, partial updates and the interaction endpoint. Requires the workspace and
    * presentation runtimes; off keeps the Phase 4 behaviour of one published snapshot per finished task.
@@ -229,6 +225,10 @@ export function loadConfig(options: { desktop?: boolean } = {}): AppConfig {
     }
   }
 
+  const interactive = bool("DATA_AGENT_INTELLIGENT_UI", true);
+  const analysisWorkspace = bool("DATA_AGENT_V2_WORKSPACE", interactive);
+  const presentation = bool("DATA_AGENT_V2_PRESENTATION", interactive) && analysisWorkspace;
+  const uiEvents = bool("DATA_AGENT_V2_UI_EVENTS", interactive) && presentation;
   return {
     host: process.env.DATA_AGENT_HOST ?? "0.0.0.0",
     port: num("DATA_AGENT_PORT", 8787),
@@ -242,14 +242,15 @@ export function loadConfig(options: { desktop?: boolean } = {}): AppConfig {
     profileSecretKey: process.env.DATA_AGENT_PROFILE_SECRET_KEY,
     sharedAssetLimit: num("DATA_AGENT_SHARED_ASSET_LIMIT", 100),
     requireAuth,
-    analysisWorkspace: bool("DATA_AGENT_V2_WORKSPACE", false),
+    analysisWorkspace,
     analysisSkills: bool("DATA_AGENT_V2_SKILLS", false),
     compactTools: bool("DATA_AGENT_V2_COMPACT_TOOLS", false),
-    coreTools: bool("DATA_AGENT_V2_CORE_TOOLS", false) && bool("DATA_AGENT_V2_WORKSPACE", false),
-    leanTools: bool("DATA_AGENT_V2_LEAN_TOOLS", false) && bool("DATA_AGENT_V2_WORKSPACE", false),
-    presentation: bool("DATA_AGENT_V2_PRESENTATION", false),
-    persistentCanvases: bool("DATA_AGENT_V2_CANVASES", false) && bool("DATA_AGENT_V2_WORKSPACE", false) && bool("DATA_AGENT_V2_PRESENTATION", false) && bool("DATA_AGENT_V2_UI_EVENTS", false),
-    uiEvents: bool("DATA_AGENT_V2_UI_EVENTS", false) && bool("DATA_AGENT_V2_WORKSPACE", false) && bool("DATA_AGENT_V2_PRESENTATION", false),
+    coreTools: bool("DATA_AGENT_V2_CORE_TOOLS", false) && analysisWorkspace,
+    leanTools: bool("DATA_AGENT_V2_LEAN_TOOLS", false) && analysisWorkspace,
+    presentation,
+    intelligentUI: interactive && presentation,
+    persistentCanvases: bool("DATA_AGENT_V2_CANVASES", false) && uiEvents,
+    uiEvents,
     pythonSandbox: bool("DATA_AGENT_V2_EXECUTE_CODE", false) ? {
       owners: (process.env.DATA_AGENT_PYTHON_SANDBOX_OWNERS ?? "").split(",").map(owner => owner.trim()).filter(Boolean),
       url: process.env.DATA_AGENT_PYTHON_SANDBOX_URL ?? "",
@@ -297,7 +298,6 @@ export function loadConfig(options: { desktop?: boolean } = {}): AppConfig {
       // Unbounded growth is a production outage, so production defaults to 30 days. Development
       // keeps evidence around until asked; set 0 explicitly to disable it anywhere.
       retentionDays: nonnegative("DATA_AGENT_RETENTION_DAYS", env === "production" ? 30 : 0),
-      maxSeries: num("DATA_AGENT_MAX_CHART_SERIES", 30),
       masking: (() => {
         const rules: unknown = JSON.parse(process.env.DATA_AGENT_COLUMN_MASKS ?? "[]");
         if (!Array.isArray(rules) || rules.some(r => !r || typeof r.column !== "string" || !/^[\\p{L}\\p{N}_ .-]{1,128}$/u.test(r.column) || !["partial", "hash", "deny"].includes(r.mode))) throw new Error("Invalid DATA_AGENT_COLUMN_MASKS");
@@ -305,8 +305,6 @@ export function loadConfig(options: { desktop?: boolean } = {}): AppConfig {
       })(),
     },
     budgets: {
-      maxTurns: num("DATA_AGENT_MAX_TURNS", 40),
-      maxQueries: num("DATA_AGENT_MAX_QUERIES", 60),
       taskTimeoutMs: num("DATA_AGENT_TASK_TIMEOUT_MS", 15 * 60 * 1000),
       queryTimeoutMs: num("DATA_AGENT_QUERY_TIMEOUT_MS", 60 * 1000),
       maxQueryTimeoutMs: num("DATA_AGENT_MAX_QUERY_TIMEOUT_MS", 10 * 60 * 1000),
@@ -315,8 +313,6 @@ export function loadConfig(options: { desktop?: boolean } = {}): AppConfig {
       cellChars: num("DATA_AGENT_CELL_CHARS", 200),
       maxResultBytes: num("DATA_AGENT_MAX_RESULT_BYTES", 512 * 1024 * 1024),
       maxDatasets: num("DATA_AGENT_MAX_DATASETS", 50),
-      maxChartRows: num("DATA_AGENT_MAX_CHART_ROWS", 20_000),
-      maxChartCells: num("DATA_AGENT_MAX_CHART_CELLS", 3_600),
       maxArtifactsPerTask: num("DATA_AGENT_MAX_ARTIFACTS_PER_TASK", 12),
     },
     // Business context is injected into the system prompt on every turn, so the per-document budget

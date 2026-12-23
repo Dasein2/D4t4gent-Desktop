@@ -11,7 +11,8 @@ import { DEFAULT_ANALYSIS } from "../src/analysis/options.js";
 import { AnalysisService, callerKey } from "../src/agent/service.js";
 import { createHttpApp } from "../src/api/http.js";
 import { ResultStore, type ResultMeta } from "../src/results/store.js";
-import { defer, harness, plan, queries, view } from "./support-phase6.js";
+import { defer, harness, plan, queries, reviewedPair, twoResults, fence } from "./support-phase6.js";
+import { compileLive } from "../src/presentation/live/compiler.js";
 import { cleanup, testConfig, until } from "./support.js";
 
 const image = "sha256:" + "f".repeat(64);
@@ -62,13 +63,7 @@ async function replay(response: Response): Promise<string> {
 }
 
 it("closes every v2 surface to another account, to another session's result and to a purged session", async () => {
-  const h = await harness((turn, ids) => {
-    if (turn === 0) return plan;
-    if (turn === 1 || turn === 2) return queries[turn - 1]!;
-    if (turn === 3) return { name: "analysis_review", args: { status: "supported", refs: [`${ids[0]}#row=0&col=1`, `${ids[1]}#row=0&col=2`] } };
-    if (turn === 4) return { name: "presentation_publish", args: view(ids[0]!, ids[1]!) };
-    return { content: `华东销售额 123.4500 ${ids[0]}#row=0&col=1；门店明细 60.00 ${ids[1]}#row=0&col=2` };
-  });
+  const h = await harness((turn,ids)=>reviewedPair(turn,ids),{intelligentUI:true});
   try {
     const { task } = await h.run("区域销售与门店分析");
     assert.equal(task.status, "succeeded", JSON.stringify(task.error));
@@ -90,7 +85,7 @@ it("closes every v2 surface to another account, to another session's result and 
       else await owner.text();
     }
     const before = (await (await fetch(`${h.base}/v1/tasks/${task.id}/presentation`, { headers: h.auth })).json() as any).revision;
-    const body = { surface_id: "ui_" + task.id, revision: before, idempotency_key: "key-matrix0001", action: "clear" };
+    const body = { surface_id: "ui_" + task.id, revision: before, idempotency_key: "key-matrix0001", action: "state", values:{selected:1} };
     const post = (headers: Record<string, string>) => fetch(`${h.base}/v1/tasks/${task.id}/interaction`,
       { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
     const anonymous = await post({});
@@ -101,7 +96,7 @@ it("closes every v2 surface to another account, to another session's result and 
     await foreign.text();
     const unchanged = await (await fetch(`${h.base}/v1/tasks/${task.id}/presentation`, { headers: h.auth })).json() as any;
     assert.equal(unchanged.revision, before, "a refused interaction never advances the stored revision");
-    assert.deepEqual(unchanged.view, { filters: {}, scenarios: {} });
+    assert.deepEqual(unchanged.view, {});
     const owner = await post(h.auth);
     assert.equal(owner.status, 200);
     await owner.text();
@@ -253,14 +248,10 @@ it("bounds code, inputs, concurrency, output and storage before anything is comm
 
 it("withdraws a staged view when the task is cancelled and publishes nothing afterwards", async () => {
   const gate = defer();
-  const h = await harness(async (turn, ids) => {
-    if (turn === 0) return plan;
-    if (turn === 1 || turn === 2) return queries[turn - 1]!;
-    if (turn === 3) return { name: "analysis_review", args: { status: "supported", refs: [`${ids[0]}#row=0&col=1`, `${ids[1]}#row=0&col=2`] } };
-    if (turn === 4) return { name: "presentation_publish", args: view(ids[0]!, ids[1]!) };
-    await gate.promise;
-    return { content: `华东销售额 123.4500 ${ids[0]}#row=0&col=1；门店明细 60.00 ${ids[1]}#row=0&col=2` };
-  });
+  const h = await harness((turn,ids)=>{
+    if(turn<3) return reviewedPair(turn,ids);
+    return {chunks:["预览"+fence(twoResults(ids)).slice(0,-4)],content:"\n```",hold:gate.promise};
+  },{intelligentUI:true});
   try {
     const { task, events } = h.submit("取消测试");
     await until(() => events.some(event => event.type === "ui_message"), 20_000);
@@ -294,23 +285,15 @@ it("carries model text and stored cells as inert data in every view payload", as
     if (turn === 1) return { name: "query_execute", args: { sql: `SELECT '${hostile}'::text AS note, 'javascript:alert(1) https://evil.example/x.svg'::text AS link, 1 AS n` } };
     if (turn === 2) return queries[1]!;
     if (turn === 3) return { name: "analysis_review", args: { status: "supported", refs: [`${ids[0]}#row=0&col=2`, `${ids[1]}#row=0&col=2`] } };
-    const spec = (label?: string) => ({ version: 1, components: [
-      { component: "Column", id: "root", children: ["rows", "pick"], ...(label && { label }) },
-      { component: "DataTable", id: "rows", fields: ["note", "link", "n"], result_id: ids[0] },
-      { component: "Select", id: "pick", field: "note", result_id: ids[0] },
-    ] });
-    if (turn === 4) return { name: "presentation_publish", args: spec() };
-    if (turn === 5) return { name: "presentation_publish", args: spec('<svg onload=alert(1)>') };
-    return { content: `标记 ${ids[0]}#row=0&col=2；门店明细 60.00 ${ids[1]}#row=0&col=2` };
+    const source = 'data '+ids[0]+' ["note","link","n"]\nconst [pick,setPick]=useState("")\n<box><input value={pick} onChange={setPick}/><table headers={fields} rows={rows}/></box>';
+    return {content:"标记 1 "+ids[0]+"#row=0&col=2，门店明细 60.00 "+ids[1]+"#row=0&col=2"+fence(source)};
   };
-  const h = await harness(script);
+  const h = await harness(script,{intelligentUI:true});
   try {
     const { task, events } = await h.run("惰性数据");
     assert.equal(task.status, "succeeded", JSON.stringify(task.error));
-    // The SDK's parameter schema refuses the call before the service sees it; parseSpec is the second gate.
-    const refused = events.filter(event => event.type === "tool_finished" && event.data.tool === "presentation_publish" && event.data.is_error);
-    assert.equal(refused.length, 1);
-    assert.match(refused[0]!.data.summary as string, /label/);
+    assert.throws(()=>compileLive('<svg onload={()=>1}/>'));
+    assert.throws(()=>compileLive('<svg><path href="https://evil.example/x"/></svg>'));
     assert.deepEqual(events.filter(event => event.type === "ui_message").map(event => event.data.revision), [1]);
     const snapshot: any = await (await fetch(`${h.base}/v1/tasks/${task.id}/presentation`, { headers: h.auth })).json();
     const message = snapshot.messages[0];
@@ -331,10 +314,10 @@ it("carries model text and stored cells as inert data in every view payload", as
     assert.ok(cells.includes(hostile) && cells.includes("javascript:alert(1) https://evil.example/x.svg"), "hostile text stays a plain cell value");
 
     const filtered = await fetch(`${h.base}/v1/tasks/${task.id}/interaction`, { method: "POST", headers: { ...h.auth, "content-type": "application/json" },
-      body: JSON.stringify({ surface_id: "ui_" + task.id, revision: 1, idempotency_key: "key-hostile01", action: "filter", component_id: "pick", value: hostile }) });
+      body: JSON.stringify({ surface_id: "ui_" + task.id, revision: 1, idempotency_key: "key-hostile01", action: "state", values:{pick:hostile} }) });
     assert.equal(filtered.status, 200);
     const state: any = await filtered.json();
-    assert.equal(state.view.filters.pick, hostile);
+    assert.equal(state.view.inputs.pick, hostile);
     assert.deepEqual(state.messages, [], "a state reply carries no bound rows");
     const oversized = await fetch(`${h.base}/v1/tasks/${task.id}/interaction`, { method: "POST", headers: { ...h.auth, "content-type": "application/json" },
       body: JSON.stringify({ surface_id: "ui_" + task.id, revision: 2, idempotency_key: "key-oversize1", action: "filter", component_id: "pick", value: "x".repeat(3 * 1024 * 1024) }) });
@@ -348,8 +331,8 @@ it("carries model text and stored cells as inert data in every view payload", as
 it("keeps the renderer free of executable and outbound APIs and serves it from the same origin", async () => {
   const dir = new URL("../web/presentation/", import.meta.url);
   const files = (await readdir(dir)).filter(name => name.endsWith(".js") && name !== "build.mjs");
-  assert.deepEqual(files.sort(), ["explore-trend.js", "flow.js", "index.js", "plots.js", "selector.js", "state.js", "trend.js", "vega.js", "whatif.js"]);
-  for (const name of files) {
+  assert.deepEqual(files,["index.js"]);
+  for (const name of [...files,"live/table-order.js","live/table.js","live/series.js","live/vector.js","live/elements.js","live/answer.js","live/interactive-worker.js"]) {
     const code = await readFile(new URL(name, dir), "utf8");
     for (const banned of [/\.innerHTML\b/, /\.outerHTML\b/, /insertAdjacentHTML/, /document\.write/, /\beval\s*\(/, /new Function\b/,
       /XMLHttpRequest/, /WebSocket/, /sendBeacon/, /importScripts/, /https?:\/\//, /<\s*script/i]) {
@@ -359,15 +342,9 @@ it("keeps the renderer free of executable and outbound APIs and serves it from t
       assert.match(match[1]!, /actions\.$/, `${name}: only the authenticated snapshot fetch may reach the network`);
     }
   }
-  const [flow, vega, plots, css] = await Promise.all([readFile(new URL("flow.js", dir), "utf8"), readFile(new URL("vega.js", dir), "utf8"),
-    readFile(new URL("plots.js", dir), "utf8"), readFile(new URL("style.css", dir), "utf8")]);
-  assert.match(flow, /securityLevel: "strict"/);
-  assert.match(flow, /htmlLabels: false/);
-  assert.match(vega, /External data disabled/);
-  assert.match(vega, /URLs disabled/);
-  assert.match(vega, /expressionInterpreter/);
-  assert.match(plots, /renderMode: "richText"/);
-  assert.doesNotMatch(css, /@import|url\(/);
+  for(const name of ["style.css","live/answer.css"]) assert.doesNotMatch(await readFile(new URL(name,dir),"utf8"), /@import|url\(/i,name);
+  assert.match(await readFile(new URL("live/engine.js",dir),"utf8"),/interruptHandler/);
+
 
   const app = await testConfig();
   const service = await AnalysisService.create(app);
@@ -376,14 +353,14 @@ it("keeps the renderer free of executable and outbound APIs and serves it from t
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const origin = "http://127.0.0.1:" + (server.address() as { port: number }).port;
-    for (const path of ["/presentation/..%2Findex.html", "/presentation/sub/index.js", "/presentation/index.js.map", "/presentation/%2e%2e%2fpackage.json", "/presentation/"]) {
+    for (const path of ["/presentation/explore-trend.js","/presentation/studio.js","/vendor/echarts.min.js","/presentation/..%2Findex.html", "/presentation/sub/index.js", "/presentation/index.js.map", "/presentation/%2e%2e%2fpackage.json", "/presentation/"]) {
       const response = await fetch(origin + path);
       assert.equal(response.status, 404, path);
       await response.text();
     }
     const built: string[] = await readdir(new URL("../web/presentation/dist/", import.meta.url)).catch(() => []);
     if (built.includes("index.js")) {
-      for (const entry of ["index.js", "explore-trend.js"]) {
+      for (const entry of ["index.js", "interactive-worker.js"]) {
         const response = await fetch(origin + "/presentation/" + entry);
         assert.equal(response.status, 200, entry);
         assert.equal(response.headers.get("x-content-type-options"), "nosniff");

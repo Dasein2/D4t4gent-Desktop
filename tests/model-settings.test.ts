@@ -14,7 +14,7 @@ import {
 } from "../src/agent/model-settings.js";
 import { AnalysisService } from "../src/agent/service.js";
 import { declaresReasoning } from "../src/agent/model.js";
-import { createDatabaseTools, normalizeChartSpec, toolCatalog } from "../src/agent/tools.js";
+import { createDatabaseTools, toolCatalog } from "../src/agent/tools.js";
 import { createHttpApp } from "../src/api/http.js";
 import type { AppConfig } from "../src/config.js";
 import { cleanup, testConfig } from "./support.js";
@@ -270,59 +270,26 @@ it("exposes model settings over HTTP, refuses edits when disabled, and validates
   }
 });
 
-it("normalizes empty and redundant optional chart dimensions emitted by model adapters", () => {
-  const spec = normalizeChartSpec({
-    result_id: "res_1",
-    type: "bar",
-    x: { field: "region" },
-    y: { field: "", title: "", order: [], sort: "label" },
-    series: { field: "region", title: "Region" },
-    value: { field: "amount" },
-  });
-  assert.equal(spec.y, undefined);
-  assert.equal(spec.series, undefined);
-  assert.deepEqual(spec.x, { field: "region" });
-  assert.equal(normalizeChartSpec({
-    result_id: "res_1",
-    type: "bar",
-    x: { field: "region" },
-    series: { field: "", title: "" },
-    value: { field: "amount" },
-  }).series, undefined);
+it("does not offer a second chart creation or revision path to adapters", () => {
+  for(const tool of toolCatalog()) assert.doesNotMatch(tool.name,/^(chart_|presentation_publish)/);
 });
 
 it("describes every agent tool from metadata alone and stays in sync with the factory", () => {
   const catalog = toolCatalog();
   const built = createDatabaseTools({ db: {}, budgets: {} } as never).map((tool) => tool.name);
   assert.deepEqual(catalog.map((tool) => tool.name), built);
-  assert.equal(catalog.length, 27);
-
-  const chart = catalog.find((tool) => tool.name === "chart_create")!;
-  assert.equal(chart.readOnly, false);
-  assert.equal(chart.destructive, false);
-  // Same spec on the same result is deduped, so a retry never duplicates an artifact.
-  assert.equal(chart.sequential, true);
-  assert.deepEqual(chart.parameters.map((param) => param.name), [
-    "result_id",
-    "type",
-    "title",
-    "value_sort",
-    "unit",
-    "x",
-    "y",
-    "series",
-    "value",
-    "color",
-  ]);
-
+  assert.equal(catalog.length, 22);
   const sql = catalog.find((tool) => tool.name === "query_execute")!;
   assert.match(sql.description, /SELECT/);
   assert.equal(sql.readOnly, true);
   assert.equal(sql.sequential, true);
-  assert.deepEqual(sql.parameters.map((param) => param.name), ["sql", "label", "max_rows", "dry_run", "reuse"]);
+  assert.deepEqual(sql.parameters.map((param) => param.name), ["sql", "label", "column_labels", "max_rows", "dry_run", "reuse"]);
   assert.equal(sql.parameters.find((param) => param.name === "sql")!.required, true);
   assert.equal(sql.parameters.find((param) => param.name === "label")!.required, false);
   assert.equal(sql.parameters.find((param) => param.name === "label")!.type, "string");
+  const labels = sql.parameters.find(param => param.name === "column_labels")!;
+  assert.equal(labels.required, false);
+  assert.equal(labels.type, "array");
 
   // DDL is the one write path: not read-only, and dropping a dataset is destructive.
   assert.equal(catalog.find((tool) => tool.name === "dataset_create")!.readOnly, false);

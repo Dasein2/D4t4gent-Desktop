@@ -13,7 +13,6 @@ import { SnapshotStore } from "../src/analysis/snapshots.js";
 import { DbSession } from "../src/db/session.js";
 import { ConnectionConfig } from "../src/db/types.js";
 import { getProfile } from "../src/db/engines/profiles.js";
-import { compileChart } from "../src/artifacts/charts.js";
 import { resolveRef } from "../src/artifacts/refs.js";
 import { reusableSql } from "../src/analysis/reuse.js";
 import { compileResultOperation } from "../src/analysis/operations.js";
@@ -297,76 +296,11 @@ it("source result reuse is exact SQL/limit scoped and opt in; preflight cost pol
   }
 });
 
-function chart(type: any, rows: unknown[][], extra: any = {}) {
-  return compileChart({
-    artifact_id: "art_analysis123",
-    spec: {
-      result_id: "res_analysis123",
-      type,
-      x: { field: "category" },
-      value: { field: "value" },
-      ...extra,
-    },
-    columns: [
-      { name: "category", type: "text" },
-      { name: "value", type: "numeric" },
-    ],
-    rows,
-    source: {
-      result_id: "res_analysis123",
-      sql: "SELECT 1",
-      session_id: "sess_analysis",
-      executed_at: new Date().toISOString(),
-      row_count: rows.length,
-      truncated: "none",
-    },
-    limits: { maxRows: 100, maxCells: 100, maxSeries: 2 },
-  });
-}
-it("new chart types preserve raw values, reject invalid pies and resolve exact KPI refs", () => {
-  const pie = chart(
-    "donut",
-    [
-      ["a", "3.10"],
-      ["b", "2.20"],
-    ],
-    { value_sort: "desc" },
-  );
-  assert.equal(pie.data.rows[0]![1], "3.10");
-  assert.equal((pie.compiled.option!.series as any[])[0].type, "pie");
-  assert.throws(() => chart("pie", [["a", -1]]));
-  assert.throws(
-    () =>
-      chart("pie", [
-        ["a", 1],
-        ["a", 2],
-      ]),
-    { code: "CHART_DUPLICATE_CELL" },
-  );
-  const kpi = chart("kpi", [["a", "9007199254740993.10"]], { x: undefined });
-  assert.equal(resolveRef(kpi.summary.top[0]!.ref, kpi.data)?.value, "9007199254740993.10");
-  const bar = chart(
-    "bar",
-    [
-      ["b", 1],
-      ["a", 3],
-    ],
-    { value_sort: "desc" },
-  );
-  assert.deepEqual((bar.compiled.option!.xAxis as any).data, ["a", "b"]);
-  const area = chart("area", [["a", 1]]);
-  assert.ok((area.compiled.option!.series as any[])[0].areaStyle);
-  const scatter = chart(
-    "scatter",
-    [
-      [1, "2.25"],
-      [2, "3.50"],
-    ],
-    { y: { field: "value" } },
-  );
-  assert.equal((scatter.compiled.option!.series as any[])[0].type, "scatter");
-  assert.equal(scatter.data.rows[0]![1], "2.25");
-  assert.equal(resolveRef("art_analysis123#row=0", scatter.data)?.value, "2.25");
+it("resolves exact KPI and scatter references from archived snapshots without plotting", () => {
+  const columns = [{name:"x",type:"int",role:"x" as const},{name:"value",type:"decimal",role:"value" as const}];
+  const data = {columns,row_key:["x"],rows:[[1,"2.25"],[2,"9007199254740993.10"]]};
+  assert.equal(resolveRef("art_analysis123#row=0", data)?.value,"2.25");
+  assert.equal(resolveRef("art_analysis123#row=1", data)?.value,"9007199254740993.10");
 });
 
 it("cost preflight cancellation never starts the source query, including late control acknowledgement", async () => {

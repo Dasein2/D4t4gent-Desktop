@@ -46,7 +46,6 @@ export interface DiagramArtifact {
 export type DiagramDraft = {
   title: string;
   attachments?: Record<string, object>;
-  figures?: Array<{ title: string; option: Record<string, unknown> }>;
   links: DiagramLink[];
   notes: string[];
   asset_version?: number;

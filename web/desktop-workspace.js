@@ -510,9 +510,6 @@ export function createWorkspace(ctx, shell) {
         tab.exhausted = true;
         tab.data = null;
         tab.sorted = null;
-      } else if (error.code === "QUERY_BUDGET_EXCEEDED") {
-        tab.exhausted = true;
-        tab.error = "本会话的手动查询额度已用完。新建会话可继续查表，原标签仍会保留。";
       } else if (error.code === "QUERY_TIMEOUT") tab.error = "查询超时。请缩小查询范围，或在连接设置中检查超时限制。";
       else if (error.code === "SQL_FIELD_ERROR") tab.error = "请核对表名和字段名。\n" + error.message;
       else if (error.code === "INVALID_INPUT" && error.details?.code?.startsWith("SQL_")) {

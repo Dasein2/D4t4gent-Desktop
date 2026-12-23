@@ -13,9 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-macos-universal.dmg"><strong>下载 macOS 通用版</strong></a> ·
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-windows-x64-setup.exe"><strong>下载 Windows x64 版</strong></a> ·
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.1.3">发行说明与 SHA-256</a> ·
+  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.2.0/D4t4gent-0.2.0-macos-universal.dmg"><strong>下载 macOS 通用版</strong></a> ·
+  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.2.0/D4t4gent-0.2.0-windows-x64-setup.exe"><strong>下载 Windows x64 版</strong></a> ·
+  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.2.0">发行说明与 SHA-256</a> ·
   <a href="https://github.com/Dasein2/D4t4gent">自托管 Web 版</a>
 </p>
 
@@ -28,9 +28,11 @@
 
 连接 MySQL、PostgreSQL、Apache Doris 或 StarRocks 后，可以直接浏览源表、执行只读 SQL，也可以把指定表和业务文档授权给其他 AI 工具。使用内置 AI 分析时再配置模型。桌面版随附运行环境，无需另装 Node.js、Docker 或部署管理后台。
 
-> **v0.1.3** 首次提供 Mac 预览版。macOS 14 及以上的 Apple 芯片和 Intel Mac 共用一个安装包。Mac 应用使用临时签名，未经 Developer ID 签名和 Apple 公证，系统可能阻止首次打开。Windows x64 安装包未签名。请从本仓库下载并核对校验值。
+> **v0.2.0** 默认开启交互回答。可以展开任务步骤，在图表和明细之间切换，或对已保存的结果排序。升级前请保存 SQL 草稿，退出旧版并备份工作台数据。
+>
+> Windows 安装包未签名。macOS 14 及以上的 Apple 芯片和 Intel Mac 使用同一份通用应用，仅有临时签名，未经 Developer ID 签名和 Apple 公证。请从本仓库下载并核对校验值。
 
-[v0.1.3 发行说明](docs/releases/v0.1.3.md) · [Mac 安装与快捷键](docs/macos-desktop.md) · [查表、SQL 与独立窗口](docs/windows-desktop.md#workbench) · [MCP 接入与授权](docs/windows-desktop.md#mcp)
+[v0.2.0 发行说明](docs/releases/v0.2.0.md) · [Mac 安装与快捷键](docs/macos-desktop.md) · [查表、SQL 与独立窗口](docs/windows-desktop.md#workbench) · [MCP 接入与授权](docs/windows-desktop.md#mcp)
 
 ![首次设置向导中可选择四种数据库连接](docs/images/desktop-setup.jpg)
 
@@ -44,7 +46,7 @@
 
 **Windows**
 
-1. **安装**　升级前先从托盘退出旧版。运行 `D4t4gent-0.1.3-windows-x64-setup.exe`，确认安装和保存位置后选择「安装并打开」。缺少 Microsoft Edge WebView2 时，安装程序会尝试联网安装它。
+1. **安装**　升级前先从托盘退出旧版。运行 `D4t4gent-0.2.0-windows-x64-setup.exe`，确认安装和保存位置后选择「安装并打开」。缺少 Microsoft Edge WebView2 时，安装程序会尝试联网安装它。
 2. **选择是否配置模型**　只查表、写 SQL 或接入其他 AI 工具时，可点「稍后设置」。使用内置 AI 分析时，填写模型服务地址、模型 ID 和所需凭据。模型测试会向选定的服务发送请求。
 3. **连接数据库**　在设置向导中填写连接信息并测试。服务运行在本机时可以使用 `127.0.0.1`，局域网数据库使用当前电脑可达的地址。可选择仅连接一次。
 4. **查表或分析**　点击顶部「打开表」或双击右侧目录中的表名。按 Ctrl+N 新建查询。已配置模型时，可以单击表名查看字段，再选择「针对这张表提问」。
@@ -52,7 +54,7 @@
 下载同一版本的 `.exe` 和 `.exe.sha256` 后，可以在下载目录运行以下 PowerShell 命令。结果应为 `True`。
 
 ```powershell
-$file = 'D4t4gent-0.1.3-windows-x64-setup.exe'
+$file = 'D4t4gent-0.2.0-windows-x64-setup.exe'
 $expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Split(' ')[0]
 (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -eq $expected
 ```
@@ -71,7 +73,7 @@ $expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Split(' ')[0]
 
 > 按地区统计订单数和总金额，按总金额降序排列。单独列出地区为空的订单，并用柱状图展示对比。
 
-打开回答中的数字引用，核对结果行、计算口径和 SQL。需要改变口径时，可以接着问「排除地区为空的记录后，各地区的金额占比是多少？」。
+点击「可视化」可要求本次回答带有[交互视图](docs/architecture-v2/intelligent-ui.md)。切换到明细表查看选中的地区，再打开引用核对结果行、计算口径和 SQL。来源标记只说明任务取过数据，不保证模型的结论正确。需要改变口径时，可以接着问「排除地区为空的记录后，各地区的金额占比是多少？」。
 
 ![在深色模式下检查示例订单表的字段和类型](docs/images/desktop-schema.jpg)
 

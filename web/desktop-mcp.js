@@ -605,11 +605,7 @@ export function createMcp({ api: fetchApi }, { confirm, headers, child }) {
     summary.id = "mpSummary";
     const save = action(original ? "保存更改" : "创建客户端", saveClient, "primary");
     save.id = "mpSave";
-    const cancel = action("取消", async () => {
-      if (!(await leave())) return;
-      if (original) select(original.id);
-      else home();
-    });
+    const cancel = action("取消", close);
     content.replaceChildren(head, tabs, main, div("mp-foot", summary, cancel, save));
     syncFoot();
     main.scrollTop = scroll;

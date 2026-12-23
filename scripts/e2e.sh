@@ -98,7 +98,7 @@ SID=$(python3 -c "import json;s=json.load(open('$tmp/session-res.json'))['sessio
 
 echo "== submit task =="
 cat > "$tmp/task.json" <<'JSON'
-{ "goal": "请先查看 sales 表和字段，然后用 SQL 按 region 汇总订单数、订单金额总和及退款率。将汇总结果做成柱状图：x 轴为 region，数值为订单金额总和。请指出退款率最高的 region，并在结论中附上图表的最高数值引用（art_...#cell[...]）。不要创建视图或数据集。" }
+{ "goal": "请查看 sales 的字段，用 SQL 按 region 汇总订单数、订单金额总和与退款率。画可交互的地区订单金额柱状图，在正文指出退款率最高的地区并引用结果单元格。" }
 JSON
 "$CURL" -fsS -m 30 -X POST "$BASE/v1/sessions/$SID/tasks" -H 'content-type: application/json' --data-binary @"$(native_path "$tmp/task.json")" > "$tmp/task-res.json"
 cat "$tmp/task-res.json"; echo
@@ -117,9 +117,8 @@ grep '^event:' "$tmp/sse.txt" | sort | uniq -c | sort -rn | head -12
 
 echo "== task result =="
 "$CURL" -fsS -m 30 "$BASE/v1/tasks/$TID" > "$tmp/task-final.json"
-python3 - "$tmp/task-final.json" "$tmp/sse.txt" "$tmp/artifact-id.txt" <<'PY'
-import json, sys
-from pathlib import Path
+python3 - "$tmp/task-final.json" "$tmp/sse.txt" <<'PY'
+import json, re, sys
 data = json.load(open(sys.argv[1]))
 task = data["task"]
 print("status:", task["status"], "| turns:", task["turns"], "| queries:", task["queries_used"])
@@ -128,78 +127,54 @@ print("results:", task.get("results"))
 print("artifacts:", task.get("artifacts"))
 print("answer:\n" + (task.get("answer") or "<none>"))
 assert task["status"] == "succeeded", f"task did not succeed: {task['status']}"
-assert task.get("artifacts"), "model did not create a chart artifact"
-started, finished = set(), set()
+assert task.get("surface_id") == "ui_" + task["id"]
+assert task.get("evidence_status") == "sourced" and task.get("result_sources")
+refs = re.findall(r"(res_[a-z0-9]+)#row=\d+&col=\d+", task["answer"])
+assert refs and set(refs) <= set(task["result_sources"])
+started = set()
 for line in open(sys.argv[2], encoding="utf-8", errors="replace"):
     if not line.startswith("data: "): continue
     try: event = json.loads(line[6:])
     except Exception: continue
     payload = event.get("data", {})
     if event.get("type") == "tool_started": started.add(payload.get("tool"))
-    if event.get("type") == "tool_finished" and payload.get("tool") == "chart_create" and not payload.get("is_error"):
-        finished.add(payload.get("details", {}).get("chart_id"))
-assert "query_execute" in started, "model did not execute SQL"
-assert "chart_create" in started, "model did not call chart_create"
-assert set(task["artifacts"]) & finished, "successful chart tool result was not persisted on the task"
-Path(sys.argv[3]).write_text(task["artifacts"][0], encoding="utf-8")
-PY
-ART_ID=$(cat "$tmp/artifact-id.txt")
-echo "== persisted chart artifact =="
-"$CURL" -fsS -m 30 "$BASE/v1/artifacts/$ART_ID" > "$tmp/artifact.json"
-python3 - "$tmp/artifact.json" "$TID" "$tmp/ref.txt" <<'PY'
-import json, sys
-from pathlib import Path
-artifact = json.load(open(sys.argv[1]))["artifact"]
-assert artifact["kind"] == "chart" and artifact["status"] == "ready"
-assert artifact["source"]["task_id"] == sys.argv[2]
-assert artifact.get("data", {}).get("rows"), "artifact snapshot has no rows"
-assert artifact.get("compiled", {}).get("option"), "ECharts option was not persisted"
-assert artifact.get("summary", {}).get("top"), "chart has no numeric references"
-ref = artifact["summary"]["top"][0]["ref"]
-assert ref.startswith(artifact["id"] + "#cell[")
-Path(sys.argv[3]).write_text(ref, encoding="utf-8")
-print("artifact:", artifact["id"], "| type:", artifact["spec"]["type"], "| points:", artifact["summary"]["cells"], "| ref:", ref)
-PY
-REF=$(cat "$tmp/ref.txt")
-echo "== resolve stable chart reference =="
-"$CURL" -fsS -m 30 --get "$BASE/v1/artifacts/$ART_ID/ref" --data-urlencode "ref=$REF" > "$tmp/ref-res.json"
-python3 - "$tmp/ref-res.json" "$tmp/artifact.json" "$tmp/ref.txt" <<'PY'
-import json, sys
-from pathlib import Path
-resolved = json.load(open(sys.argv[1]))
-artifact = json.load(open(sys.argv[2]))["artifact"]
-assert resolved["ref"] == Path(sys.argv[3]).read_text(encoding="utf-8")
-assert resolved.get("source", {}).get("sql") == artifact["source"]["sql"]
-assert resolved.get("value") is not None
-print("value:", resolved["value"], "| SQL:", resolved["source"]["sql"][:240])
-PY
-echo "== session artifact listing =="
-"$CURL" -fsS -m 30 "$BASE/v1/sessions/$SID/artifacts" > "$tmp/artifacts.json"
-python3 - "$tmp/artifacts.json" "$ART_ID" <<'PY'
-import json, sys
-ids = {item["id"] for item in json.load(open(sys.argv[1]))["artifacts"]}
-assert sys.argv[2] in ids, "created chart missing from session artifact list"
-print("listed artifact:", sys.argv[2])
+assert "query_execute" in started
+assert not started.intersection({"analysis_review", "chart_create", "presentation_publish"})
 PY
 
-echo "== restart service and reload artifact =="
+echo "== persisted Intelligent UI answer =="
+"$CURL" -fsS -m 30 "$BASE/v1/tasks/$TID/presentation" > "$tmp/presentation.json"
+python3 - "$tmp/presentation.json" "$TID" "$tmp/task-final.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+assert snapshot["status"] == "published" and len(snapshot["messages"]) == 1
+surface = snapshot["messages"][0]["createSurface"]
+assert surface["surfaceId"] == "ui_" + sys.argv[2]
+data = surface["dataModel"]
+live = data["live"]
+assert live["version"] == 1 and live["web"]
+assert data["tables"][0]["id"] == live["binding"]["id"]
+sources = json.load(open(sys.argv[3]))["task"]["result_sources"]
+bars = [f for block in live["web"] if block.get("iui") for f in block["figures"]
+        if f["kind"] == "bar" and not f.get("fallback")]
+assert bars, "expected a rendered IUI bar chart"
+for bar in bars:
+    table = data["tables"][bar["dataset"]]
+    assert table["id"] in sources and table["rows"]
+    assert bar["x"] in table["fields"] and set(bar["y"]) <= set(table["fields"])
+PY
+
+echo "== restart service and reload the same answer =="
 kill "$APP_PID" 2>/dev/null || true
 wait "$APP_PID" 2>/dev/null || true
 "$NODE" node_modules/tsx/dist/cli.mjs src/server.ts --env-file "$tmp/runtime.env" > "$tmp/app-restart.log" 2>&1 &
 APP_PID=$!
 for _ in $(seq 1 60); do grep -q "listening" "$tmp/app-restart.log" 2>/dev/null && break; sleep 1; done
 grep -q "listening" "$tmp/app-restart.log" || { echo "service restart failed:"; tail -25 "$tmp/app-restart.log"; exit 1; }
-"$CURL" -fsS -m 30 "$BASE/v1/artifacts/$ART_ID" > "$tmp/artifact-reloaded.json"
-python3 - "$tmp/artifact-reloaded.json" "$tmp/artifact.json" "$tmp/ref-res.json" <<'PY'
+"$CURL" -fsS -m 30 "$BASE/v1/tasks/$TID/presentation" > "$tmp/reloaded.json"
+python3 - "$tmp/reloaded.json" "$tmp/presentation.json" <<'PY'
 import json, sys
-reloaded = json.load(open(sys.argv[1]))["artifact"]
-original = json.load(open(sys.argv[2]))["artifact"]
-resolved = json.load(open(sys.argv[3]))
-assert reloaded["id"] == original["id"]
-assert reloaded["data"] == original["data"]
-assert reloaded["compiled"] == original["compiled"]
-assert resolved["value"] == "560.74"
-print("reloaded artifact:", reloaded["id"], "| ref value:", resolved["value"])
+assert json.load(open(sys.argv[1])) == json.load(open(sys.argv[2]))
 PY
 
 "$CURL" -s -m 30 "$BASE/v1/sessions/$SID" > "$tmp/session-final.json"

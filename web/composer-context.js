@@ -36,26 +36,24 @@ export function initComposerContext({ api, state }) {
     byId("scopeName").textContent = currentScope() || (pg() ? "选择 Schema" : "选择数据库");
     toggle.title = pg() ? "选择当前连接的目标 Schema" : "选择当前连接的目标数据库";
     quoteBar.hidden = !quote || Boolean(state.clarificationInput);
-    byId("replyKind").textContent = visualization?.result_id ? "已选结果" : quote?.revision ? "追问视图" : "正在回复";
+    byId("replyKind").textContent = quote?.revision ? "追问视图" : "正在回复";
     excerpt.textContent = quote?.text || ""; excerpt.title = excerpt.textContent;
     if (visual) {
-      visual.hidden = !state.visualizationEnabled || Boolean(state.taskId);
+      visual.hidden = !state.visualizationEnabled || Boolean(state.taskId || quote?.canvasId);
       visual.disabled = blocked;
       visual.setAttribute("aria-pressed", String(Boolean(visualization)));
       notice.hidden = !visualization || visual.hidden;
-      notice.textContent = visualization?.result_id ? "仅使用已选结果 · 发送后确认图表和是否补查" : "仅本次提问 · 发送后先确认指标和图表";
+      notice.textContent = "仅本次提问 · 由模型生成交互视图";
     }
   }
   if (visual) visual.onclick = () => {
-    if (blocked || visual.hidden) return;
-    if (visualization?.result_id) quote = undefined;
+    if (blocked || visual.hidden || !state.visualizationEnabled) return;
     visualization = visualization ? undefined : {};
     label(); goal.focus();
   };
-  function setQuote(id, text, revision, resultId) {
-    if (resultId) visualization = { result_id: resultId };
-    else if (visualization?.result_id) visualization = undefined;
-    quote = id ? { id, text: text.trim().replace(/\s+/g, " ").slice(0, 180), revision } : undefined;
+  function setQuote(id, text, revision, canvasId) {
+    if (canvasId) visualization = undefined;
+    quote = id ? { id, text: text.trim().replace(/\s+/g, " ").slice(0, 180), revision, ...(canvasId && { canvasId }) } : undefined;
     label(); goal.focus();
   }
   byId("clearReply").onclick = () => setQuote();
@@ -119,7 +117,7 @@ export function initComposerContext({ api, state }) {
       rows[i < 0 ? event.key === "ArrowDown" ? 0 : rows.length - 1 : (i + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
     }
   };
-  function pick(table) {
+  function pick(table, sourceEvent) {
     const at = mentionAtCursor(goal.value, goal.selectionStart);
     if (!page || !activePage(page) || !at) { closeMenus(); return; }
     const q = pg() ? '"' : '`';
@@ -136,6 +134,10 @@ export function initComposerContext({ api, state }) {
       tables.push({ schema: table.schema, name: table.name, token });
     }
     goal.setRangeText(token + " ", at.start, at.end, "end"); closeMenus(); goal.focus(); goal.dispatchEvent(new Event("input"));
+    // Keep the qualified token editable and copyable, including quoted identifiers.
+    if (sourceEvent?.detail > 0 && goal.animate && matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      goal.animate([{ backgroundColor: "var(--accent-soft)" }, { backgroundColor: "transparent" }], { duration: 320, easing: "ease-out" });
+    }
   }
   function fitMention() {
     if (mention.hidden || !mention.offsetParent) return;
@@ -215,7 +217,7 @@ export function initComposerContext({ api, state }) {
       if (!hits.length) mention.replaceChildren();
       p.footer?.remove(); p.footer = null;
       for (const table of added) {
-        const button = row(table.name, hits.length === highlighted, () => pick(table));
+        const button = row(table.name, hits.length === highlighted, event => pick(table, event));
         button.id = `tableOption${hits.length}`; button.title = `${table.schema}.${table.name}`;
         hits.push(table); mention.append(button);
       }
@@ -285,7 +287,8 @@ export function initComposerContext({ api, state }) {
     request() {
       const selected = tables.filter(t => goal.value.includes(t.token)).map(({ schema, name }) => ({ schema, name }));
       const value = { ...(quote && { reply_to: quote.id }), ...(quote?.revision && { view_revision: quote.revision }),
-        ...(visualization && { visualization }),
+        ...(quote?.canvasId && { canvas_id: quote.canvasId }),
+        ...(state.visualizationEnabled && visualization && !quote?.canvasId && { visualization: {} }),
         ...(currentScope() && { target_scope: currentScope() }), ...(selected.length && { tables: selected }) };
       return Object.keys(value).length ? value : undefined;
     },
@@ -295,7 +298,6 @@ export function initComposerContext({ api, state }) {
       return saved;
     },
     restore(saved) {
-      if (visualization && saved.visualization && visualization.result_id !== saved.visualization.result_id) return false;
       if (quote && saved.quote && (quote.id !== saved.quote.id || quote.revision !== saved.quote.revision)) return false;
       const current = tables.filter(t => goal.value.includes(t.token));
       const added = saved.tables.filter(t => !current.some(other => other.token === t.token));

@@ -32,7 +32,7 @@ function stubDatabase() {
       catalogScopeNames: () => ["public", "sales"],
       describe: async (schema: string, name: string) => ({ object: { schema, name, kind: name === "orders" ? "table" : "view" } }),
       expiresAt: new Date(Date.now() + 60_000), touch() {},
-      snapshot: () => ({ session_id: id, database: "fixture", status: closed ? "closed" : "ready", capabilities, queries: { used: 0, limit: 60 } }),
+      snapshot: () => ({ session_id: id, database: "fixture", status: closed ? "closed" : "ready", capabilities, queries: { used: 0 } }),
       close: async () => { closed = true; }, cancel: async () => true, listResults: async () => [],
       observeOperations: (_: unknown, run: () => Promise<void>) => run(),
     } as any;
@@ -42,6 +42,7 @@ function stubDatabase() {
 
 it("delivers the selected older answer and qualified table to the model and persists the reply on its own turn", async () => {
   const config = await testConfig();
+  config.budgets.taskTimeoutMs = 5_000; // Include SDK cold start on Windows.
   const restore = stubDatabase();
   const prompts: string[] = [];
   let service: AnalysisService | undefined;
@@ -401,21 +402,21 @@ it("serves scoped business documents and projects only the active revision into 
     const liveNames = liveTools.map((t: any) => t.name).sort();
     const catalogueResponse = (await request("/v1/tools", 200));
     const catalogue = catalogueResponse.tools;
-    assert.equal(catalogue.length, 27);
-    assert.equal(catalogueResponse.runtime.service_count, 27);
+    assert.equal(catalogue.length, 22);
+    assert.equal(catalogueResponse.runtime.service_count, 22);
     assert.equal(catalogueResponse.runtime.model_last_request, null);
     assert.equal(live.runtime.model_last_request.count, requests.at(-1).tools.length);
     assert.deepEqual(live.runtime.model_last_request.names, requests.at(-1).tools.map((t: any) => t.function.name));
     assert.ok(catalogue.every((tool: { name: string }) => !tool.name.startsWith("business_")));
     assert.deepEqual(liveNames, catalogue.map((t: any) => t.name).filter((name: string) => !name.startsWith("dataset_")).sort());
     assert.deepEqual(requests.at(-1).tools.map((t: any) => t.function.name).sort(), liveNames);
-    for (const name of ["job_get", "job_cancel", "chart_list", "chart_archive", "chart_revise"]) {
+    for (const name of ["job_get", "job_cancel"]) {
       assert.ok(liveNames.includes(name), `ordinary sessions expose ${name}`);
     }
     await request(`/v1/tools?session_id=${session.id}`, 404, "GET", undefined, "bob");
     await request("/v1/tools?session_id=invalid", 400);
     assert.doesNotMatch(latest(), /dataset_create|result_summary|object_describe_batch|snapshot_query/);
-    assert.match(latest(), /Use chart_revise or chart_archive only when the user asks/);
+    assert.doesNotMatch(latest(), /chart_create|chart_revise|chart_archive|presentation_publish/);
     assert.match(latest(), /Use job_cancel only when the user asks to cancel the running SQL/);
 
     const updated = (await request(doc, 200, "PUT", { name: file.name, content: newText })).file;
@@ -553,7 +554,7 @@ it("handles real SDK success/length/error, persists conversation and resumes it 
     assert.equal(requests.at(-1).reasoning_effort, "high");
     const toolNames = (request: any) => request.tools.map((t: any) => t.function.name).sort();
     assert.deepEqual(toolNames(requests.at(-1)), toolNames(requests[0]));
-    assert.ok(toolNames(requests.at(-1)).includes("chart_revise"));
+    assert.ok(!toolNames(requests.at(-1)).includes("chart_revise"));
     assert.ok(requests.at(-1).messages.some((m: any) => m.role === "user" && textContent(m) === "remember-this-context"), JSON.stringify(requests.at(-1).messages));
     const truncated = session.submit("truncated"); await until(() => !!truncated.finished_at);
     assert.equal(truncated.status, "incomplete"); assert.equal(truncated.error?.code, "MODEL_OUTPUT_TRUNCATED");

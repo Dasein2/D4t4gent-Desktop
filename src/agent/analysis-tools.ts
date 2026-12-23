@@ -99,7 +99,7 @@ export function analysisTools(runtime: ToolRuntime): ToolDefinition[] {
         return output({
           result_id: m.id,
           ...(m.rowCount === 1 && m.columns.length === 1 && m.truncated === "none" && !runtime.analysisPlan?.()
-            ? { citation: m.id + "#row=0&col=0", next: "Complete scalar. Cite this value directly and finish. No analysis_review without a plan." } : {}),
+            ? { citation: m.id + "#row=0&col=0", next: "Complete scalar. Cite this value directly and finish." } : {}),
           rows: m.rowCount,
           truncated: m.truncated,
           ...(m.cached ? { cached: true, cache_age_ms: m.cacheAgeMs, executed_at: m.createdAt } : {}),
@@ -144,54 +144,6 @@ export function analysisTools(runtime: ToolRuntime): ToolDefinition[] {
         return output({ unpinned: p.snapshot_id });
       },
     }),
-    defineTool({
-      name: "chart_list",
-      label: "List charts",
-      description: "List chart artifacts in this session; immutable evidence survives archival.",
-      parameters: Type.Object({
-        include_archived: Type.Optional(Type.Boolean()),
-      }),
-      executionMode: "parallel",
-      annotations,
-      execute: async (_id, p) => output(await runtime.artifacts.listBySession(db.id, p.include_archived)),
-    }),
-    defineTool({
-      name: "chart_archive",
-      label: "Archive a chart",
-      description:
-        "When requested by the user, archive or restore a chart in the working list without breaking report refs. Does not reset the per-task artifact budget.",
-      parameters: Type.Object({
-        chart_id: id,
-        archived: Type.Optional(Type.Boolean()),
-      }),
-      executionMode: "sequential",
-      annotations: { ...annotations, readOnlyHint: false },
-      execute: async (_id, p) => {
-        await runtime.artifacts.archive(p.chart_id, db.id, p.archived ?? true);
-        return output({ chart_id: p.chart_id, archived: p.archived ?? true });
-      },
-    }),
-    defineTool({
-      name: "chart_revise",
-      label: "Revise chart title",
-      description:
-        "When the user asks to rename a chart, create a revision with a new title. The original chart and its refs remain valid.",
-      parameters: Type.Object({
-        chart_id: id,
-        title: Type.String({ minLength: 1, maxLength: 200 }),
-      }),
-      executionMode: "sequential",
-      annotations: { ...annotations, readOnlyHint: false },
-      execute: async (_id, p) => {
-        const original = await runtime.artifacts.ownedBy(p.chart_id, db.id);
-        const { artifact } = await runtime.artifacts.createChart({
-          sessionId: db.id,
-          taskId: runtime.currentTaskId(),
-          spec: { ...original.spec, title: p.title },
-        });
-        return output({ chart_id: artifact.id, revises: original.id });
-      },
-    }),
   ];
 }
 
@@ -205,8 +157,6 @@ export function recoveryHint(error: unknown): string {
       return "The connection SQL time limit was reached. Do not widen/repeat the scan. Check session_info; if unavailable, stop and request reconnect. Otherwise inspect partition filters/plan or summarize saved evidence. Timeout changes require connection settings, not SQL.";
     case "QUERY_COST_EXCEEDED":
       return "Add selective WHERE/partition filters or use a read replica. LIMIT does not reduce all scan costs.";
-    case "QUERY_BUDGET_EXCEEDED":
-      return "Stop querying; use stored results and state any missing evidence.";
     case "CHART_RESULT_TRUNCATED":
       return "Rerun a reduced/aggregated source query; paging cannot recover unstored rows.";
     case "FEATURE_UNSUPPORTED":

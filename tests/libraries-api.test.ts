@@ -22,7 +22,6 @@ test("private libraries, task glossary snapshots and manual SQL over the Postgre
   app.profileSecretKey = "fixture-stable-key";
   app.adminPassword = "fixture-admin-password";
   app.analysis = { preflight: "off" };
-  app.budgets.maxQueries = 2;
   app.budgets.taskTimeoutMs = 10_000;
   app.budgets.queryTimeoutMs = 5_000;
   const db = await data();
@@ -139,7 +138,7 @@ test("private libraries, task glossary snapshots and manual SQL over the Postgre
     const origin = { sessionId: session.id, taskId: task.id };
     const run = await call(`${itemPath}/run`, 200, "POST");
     assert.equal(run.row_count, 1);
-    assert.equal(run.queries_remaining, 1);
+    assert.equal(run.queries_used, 1);
     assert.equal((await call(`/v1/results/${run.result_id}`)).rows[0][0], "811");
     assert.equal((await service.results.get(run.result_id))?.taskId, undefined);
     assert.deepEqual(task.results, []);
@@ -149,9 +148,9 @@ test("private libraries, task glossary snapshots and manual SQL over the Postgre
     assert.deepEqual(evidence.item.source, origin);
     const readOnly = await call(`${library}/${evidence.item.id}/run`, 200, "POST");
     assert.equal((await call(`/v1/results/${readOnly.result_id}`)).rows[0][0], "on");
-    const exhausted = await call(`${itemPath}/run`, 429, "POST");
-    assert.equal(exhausted.error.code, "QUERY_BUDGET_EXCEEDED");
-    assert.equal((await call(itemPath)).item.lastRun.errorCode, "QUERY_BUDGET_EXCEEDED");
+    const rerun = await call(`${itemPath}/run`, 200, "POST");
+    assert.equal(rerun.queries_used, 3);
+    assert.equal((await call(itemPath)).item.lastRun.resultId, rerun.result_id);
     const path = join(app.dataDir, "sql-library", session.businessContextScope, `${item.id}.json`);
     await writeFile(path, JSON.stringify({ ...item, sql: "DELETE FROM sales.orders" }));
     assert.equal((await call(`${itemPath}/run`, 400, "POST")).error.details.code, "SQL_FORBIDDEN_STATEMENT");
@@ -160,7 +159,7 @@ test("private libraries, task glossary snapshots and manual SQL over the Postgre
     const auditText = await readFile(join(app.dataDir, "audit", "libraries.ndjson"), "utf8");
     const audit = auditText.trim().split("\n").map(line => JSON.parse(line));
     assert.ok(audit.some(entry => entry.action === "run" && entry.item_id === item.id && entry.result_id === run.result_id && entry.owner_key === adminOwner));
-    assert.ok(audit.some(entry => entry.action === "run" && entry.code === "QUERY_BUDGET_EXCEEDED"));
+    assert.ok(audit.some(entry => entry.action === "run" && entry.outcome === "error" && entry.item_id === item.id));
     assert.doesNotMatch(auditText, /SELECT COUNT|fixture-only/);
   } finally {
     for (const target of [server, provider]) if (target?.listening) {

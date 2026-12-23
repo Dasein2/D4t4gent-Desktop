@@ -311,6 +311,36 @@ fn build_window(app: &AppHandle, install: bool, cache: PathBuf) -> tauri::Result
     .build()
 }
 
+pub fn open_exports(dir: &std::path::Path) -> bool {
+    if crate::locations::check_path(dir, "导出目录", 180).is_err() || !dir.is_dir() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let path = HSTRING::from(dir.as_os_str());
+        // SAFETY: the verb and validated directory are live, NUL-terminated strings.
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                windows::core::w!("explore"),
+                &path,
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        (result.0 as isize) > 32
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(dir)
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+}
+
 pub fn open(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {

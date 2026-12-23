@@ -12,9 +12,10 @@ const identifier = z
   .min(1)
   .max(512)
   .refine((value) => !value.includes("\0"));
-const filter = z
+export const tableFilter = z
   .object({
     column: identifier,
+    join: z.enum(["AND", "OR"]).optional(),
     op: z.enum(["=", "<>", "<", ">", "<=", ">=", "contains", "starts", "null", "notNull"]),
     value: z.string().max(4096).default(""),
   })
@@ -24,7 +25,7 @@ const table = z
     kind: z.literal("table"),
     schema: identifier,
     name: identifier,
-    filters: z.array(filter).max(12).default([]),
+    filters: z.array(tableFilter).max(12).default([]),
     sort: z
       .array(z.object({ column: identifier, direction: z.enum(["asc", "desc"]) }).strict())
       .max(6)
@@ -65,7 +66,7 @@ export function tableStatement(input: z.infer<typeof table>, info: ObjectDescrip
     if (!allowed(name)) throw new AppError("INVALID_INPUT", "所选字段不存在或已脱敏，请刷新表结构。");
     return quote(name);
   };
-  const where = input.filters.map((f) => {
+  const conditions = input.filters.map((f) => {
     const left = column(f.column);
     if (f.op === "null" || f.op === "notNull") return left + (f.op === "null" ? " IS NULL" : " IS NOT NULL");
     if (f.op === "contains" || f.op === "starts") {
@@ -74,6 +75,10 @@ export function tableStatement(input: z.infer<typeof table>, info: ObjectDescrip
     }
     return left + " " + f.op + " " + literal(f.value);
   });
+  // Each connector belongs to the following row. Keep SQL precedence (AND before OR).
+  let where = conditions
+    .map((sql, i) => (i === 0 ? "" : input.filters[i]?.join === "OR" ? "\n   OR " : "\n  AND ") + sql)
+    .join("");
   const keys = info.primaryKey.filter(allowed);
   const stable = keys.length > 0 && keys.length === info.primaryKey.length;
   const order = [...input.sort];
@@ -90,14 +95,16 @@ export function tableStatement(input: z.infer<typeof table>, info: ObjectDescrip
       : undefined;
   if (input.after !== undefined) {
     if (!seek || !input.offset) throw new AppError("INVALID_INPUT", "分页位置已失效，请刷新表格。");
-    where.push(column(seek) + (order[0]!.direction === "asc" ? " > " : " < ") + literal(input.after));
+    // Seek must constrain every branch of an OR, including the first.
+    const cursor = column(seek) + (order[0]!.direction === "asc" ? " > " : " < ") + literal(input.after);
+    where = where ? "(" + where + ")\n  AND " + cursor : cursor;
   }
   const base =
     "SELECT * FROM " +
     quote(info.object.schema) +
     "." +
     quote(info.object.name) +
-    (where.length ? "\nWHERE " + where.join("\n  AND ") : "") +
+    (where ? "\nWHERE " + where : "") +
     (sort.length ? "\nORDER BY " + sort.join(", ") : "");
   const offset = input.offset && input.after === undefined ? " OFFSET " + input.offset : "";
   return {

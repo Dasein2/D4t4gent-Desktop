@@ -1,3 +1,6 @@
+import { resultColumnLabel, resultTitle } from "./answer-evidence.js";
+import { compareCells } from "./result-order.js";
+
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -13,20 +16,51 @@ const cell = (value) =>
         ? JSON.stringify(value)
         : String(value);
 
-export function trendUnavailable(page) {
-  if (page.truncated !== "none") return "结果已截断，请先查询完整的每日汇总。";
-  if (page.synthetic) return "含模拟数据的结果不能用于趋势分析。";
-  if (!Number.isInteger(page.rowCount) || page.rowCount < 2 || page.rowCount > 500)
-    return "趋势分析需要 2 至 500 天的数据，请按天汇总，每天保留一行。";
-  if (page.trend_eligible !== true) return "请使用来源和上游数据均已核实的完整查询结果。";
-  return "";
+/** Bounded server pages, never mistake page-local sorting/filtering for a full-result operation. */
+// Keep the saved statement intact. Parse only when the reader opens the SQL.
+export function sqlPreview(details, pre, sql, postgres, prefix = "") {
+  const toggle = el("button", "ghost", "格式化 SQL");
+  const note = el("span", "muted");
+  note.setAttribute("role", "status");
+  toggle.type = "button";
+  details.append(toggle, note);
+  let preview, formatted = false, started = false;
+  const show = usePreview => {
+    formatted = usePreview;
+    pre.textContent = prefix + (formatted ? preview : sql);
+    toggle.textContent = formatted ? "查看原文" : "格式化 SQL";
+    toggle.setAttribute("aria-pressed", String(formatted));
+  };
+  function format() {
+    started = true;
+    toggle.disabled = true;
+    note.textContent = "正在格式化…";
+    let worker, timer;
+    function finish(text) {
+      clearTimeout(timer);
+      worker?.terminate();
+      toggle.disabled = false;
+      note.textContent = text ? "" : "无法格式化，已保留原文";
+      if (text) { preview = text; show(true); }
+    }
+    try {
+      if (sql.length > 100000) return finish();
+      worker = new Worker("/presentation/desktop-format.js", { type: "module" });
+      worker.onmessage = event => finish(event.data.text);
+      worker.onerror = () => finish();
+      timer = setTimeout(finish, 3000);
+      worker.postMessage({ sql, postgres });
+    } catch { finish(); }
+  }
+  toggle.onclick = () => preview ? show(!formatted) : format();
+  details.addEventListener("toggle", () => { if (details.open && !started) format(); });
+  if (details.open) format();
 }
 
-/** Bounded server pages, never mistake page-local sorting/filtering for a full-result operation. */
-export function createExplorer({ api, downloadFile, openRef, refreshContext = () => {} }) {
+export function createExplorer({ resultInfo, api, downloadFile, copyText, openRef, engine, refreshContext = () => {} }) {
   let dialog,
     sequence = 0;
-  return async function openResult(id, { expiredMessage, trendFields } = {}) {
+  return async function openResult(id, { expiredMessage } = {}) {
     sequence++;
     dialog?.close();
     dialog?.remove();
@@ -35,14 +69,11 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
     dialog.setAttribute("aria-label", "查询结果工作台");
     const current = dialog;
     const header = el("header", "explore-head");
-    header.append(el("div", "explore-title", "结果工作台"), el("code", "muted", id));
+    const heading = el("div", "explore-title", "结果工作台");
+    header.append(heading, el("code", "muted", id));
     const close = el("button", "ghost", "关闭 Esc");
     close.onclick = () => current.close();
-    const trend = el("button", "", "趋势分析");
-    trend.type = "button";
-    trend.disabled = true;
-    trend.setAttribute("aria-expanded", "false");
-    header.append(trend, close);
+    header.append(close);
     const meta = el("div", "explore-meta");
     const warning = el("div", "quality-banner");
     warning.hidden = true;
@@ -73,7 +104,10 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
     // Low-frequency tools fold behind one entry on a phone so the first data row stays visible.
     const extra = el("div", "explore-tools-extra");
     extra.dataset.open = "false";
-    extra.append(jump, go, filter, stats, pin, csv);
+    const csvError = el("span", "explore-error");
+    csvError.setAttribute("role", "alert");
+    csv.disabled = true;
+    extra.append(jump, go, filter, stats, pin, csv, csvError);
     const more = el("button", "ghost explore-more-toggle", "更多");
     more.type = "button";
     more.setAttribute("aria-expanded", "false");
@@ -88,8 +122,16 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
     source.append(origin);
     const pre = el("pre", "sql-code");
     source.append(pre);
-    const copy = el("button", "ghost", "复制 SQL");
-    source.append(copy);
+    const copyLabel = "复制 SQL 原文";
+    const copy = el("button", "ghost sql-copy", copyLabel);
+    copy.hidden = true;
+    copy.setAttribute("aria-live", "polite");
+    const copyError = el("span", "explore-error");
+    copyError.setAttribute("role", "alert");
+    let copyTimer, copying = false;
+    source.append(copy, copyError);
+    const postgres = engine?.() === "postgres";
+    let sourceReady = false;
     const summary = el("div", "result-statistics");
     summary.hidden = true;
     const columnControls = el("details", "column-controls");
@@ -117,17 +159,20 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
     const status = el("p", "muted");
     status.setAttribute("role", "status");
     const tableView = el("div");
-    tableView.append(tools, columnControls, source, summary, viewport, local, status);
-    const trendView = el("section");
-    trendView.hidden = true;
-    trendView.setAttribute("aria-label", "趋势分析");
-    current.append(header, meta, warning, tableView, trendView);
-    let trendRequest, trendReady = false;
+    const sortBar = el("div", "result-sort-bar"), sortText = el("span");
+    sortText.setAttribute("role", "status");
+    const clearSort = el("button", "ghost", "清除排序");
+    sortBar.hidden = true;
+    sortBar.append(sortText, clearSort);
+    const sortError = el("div", "explore-error");
+    sortError.setAttribute("role", "alert");
+    tableView.append(tools, columnControls, source, summary, sortBar, sortError, viewport, local, status);
+    current.append(header, meta, warning, tableView);
     document.body.append(current);
     current.addEventListener(
       "close",
       () => {
-        trendRequest?.abort();
+        clearTimeout(copyTimer);
         current.remove();
         if (dialog === current) {
           sequence++;
@@ -139,89 +184,113 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
     );
     current.showModal();
     close.focus();
-    let page,
-      offset = 0,
-      sortIndex = -1,
-      descending = false;
+    let page, offset = 0, pageSize = limit.value, loading = false;
+    let savedOrder = null, pageOrder = null;
     const hiddenColumns = new Set();
-    trend.onclick = async () => {
-      const show = trendView.hidden;
-      trendView.hidden = !show;
-      tableView.hidden = show;
-      trend.textContent = show ? "返回数据表" : "趋势分析";
-      trend.setAttribute("aria-expanded", String(show));
-      if (!show) {
-        trendRequest?.abort();
-        return;
-      }
-      if (trendReady) return;
-      const notice = el("p", "muted");
-      notice.setAttribute("role", "status");
-      trendView.replaceChildren(notice);
-      const reason = trendUnavailable(page);
-      if (reason) {
-        notice.textContent = reason;
-        return;
-      }
-      notice.textContent = "读取完整的每日数据…";
-      trendRequest = new AbortController();
-      const { signal } = trendRequest;
-      try {
-        // Fetch the saved order independently. Neither the current page nor its UI filters are inputs.
-        const [{ mountExploreTrend }, full] = await Promise.all([
-          import("/presentation/explore-trend.js"),
-          api(`/v1/results/${encodeURIComponent(id)}?offset=0&limit=500`, { signal }),
-        ]);
-        if (signal.aborted || !current.open) return;
-        const problem = trendUnavailable(full);
-        if (problem || full.id !== id || full.sessionId !== page.sessionId || full.rowCount !== page.rowCount ||
-            full.offset !== 0 || full.nextOffset !== null || full.rows.length !== full.rowCount) {
-          notice.textContent = problem || "未读取到完整的原始结果，请重新打开结果工作台。";
-          return;
-        }
-        mountExploreTrend(trendView, full, openRef, trendFields);
-        trendReady = true;
-      } catch {
-        if (!signal.aborted) notice.textContent = "暂时无法载入趋势分析，请返回数据表后重试。";
-      }
+    const fieldName = column => resultColumnLabel(column, resultInfo?.(id)?.fields);
+    const fieldDescription = column => {
+      const label = fieldName(column);
+      return label === column.name ? label : label + "（" + column.name + "）";
     };
-    const render = () => {
-      if (!page) return;
-      const rows = page.rows.filter(
-        (r) => !filter.value || r.some((v) => cell(v).toLowerCase().includes(filter.value.toLowerCase())),
-      );
-      if (sortIndex >= 0)
-        rows.sort(
-          (a, b) =>
-            cell(a[sortIndex]).localeCompare(cell(b[sortIndex]), undefined, {
-              numeric: true,
-            }) * (descending ? -1 : 1),
-        );
-      const table = el("table", "data-grid");
-      const thead = el("thead"),
-        tr = el("tr");
-      tr.append(el("th", "row-number", "#"));
-      page.columns.forEach((c, i) => {
-        if (hiddenColumns.has(i)) return;
-        const th = el("th");
-        const b = el("button", "column-sort", c.name + (sortIndex === i ? (descending ? " ↓" : " ↑") : ""));
-        b.title = "仅对当前页排序；完整排序请使用本地 SQL 或源 SQL";
-        b.onclick = () => {
-          descending = sortIndex === i ? !descending : false;
-          sortIndex = i;
-          render();
+    const canSortAll = () => page.sortLimit && page.rowCount <= page.sortLimit.maxRows && page.bytes <= page.sortLimit.maxBytes;
+    const orderText = order => fieldName(page.columns[order.index]) + (order.direction === "asc" ? " 升序" : " 降序");
+    function changeOrder(scope, index, direction) {
+      if (loading) return;
+      sortError.textContent = "";
+      const order = direction ? { index, direction } : null;
+      if (scope === "page" || (!order && !savedOrder)) {
+        pageOrder = order;
+        render(index);
+        viewport.scrollTop = 0;
+      } else {
+        offset = 0;
+        void load(order, index);
+      }
+    }
+    function columnHeader(column, index) {
+      const th = el("th");
+      th.scope = "col";
+      const label = fieldName(column);
+      const description = fieldDescription(column);
+      const masked = page.privacy?.masked_columns?.includes(column.name);
+      const active = pageOrder || savedOrder;
+      const direction = active?.index === index ? active.direction : "";
+      const line = el("div", "result-column-head");
+      if (masked) {
+        line.append(el("span", "", label));
+        th.title = description + " · 已脱敏，无法排序";
+      } else {
+        const all = canSortAll();
+        const scope = pageOrder || !all ? "page" : "saved";
+        const next = direction === "asc" ? "desc" : direction === "desc" ? "" : "asc";
+        const action = (scope === "page" ? "当前页" : "已保存结果") + (next === "asc" ? "升序" : next === "desc" ? "降序" : "清除排序");
+        const button = el("button", "column-sort", label);
+        button.type = "button";
+        button.dataset.index = index;
+        button.title = description + " · " + action;
+        button.setAttribute("aria-label", button.title);
+        button.onclick = () => changeOrder(scope, index, next);
+        th.setAttribute("aria-sort", direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none");
+        // The console's shared select menu is mounted outside the scrolling table.
+        const picker = el("span", "result-sort-picker");
+        picker.dataset.direction = direction === "asc" ? "↑" : direction === "desc" ? "↓" : "⇅";
+        const menu = el("select");
+        menu.setAttribute("aria-label", description + " · 排序方式");
+        for (const [key, text, disabled] of [
+          ["", "排序方式", false],
+          ["saved-asc", "已保存结果升序", !all], ["saved-desc", "已保存结果降序", !all],
+          ["page-asc", "当前页升序", false], ["page-desc", "当前页降序", false],
+          ...(pageOrder && savedOrder ? [["page-clear", "清除当前页排序", false]] : []),
+          ["clear", "清除排序", !active],
+        ]) {
+          const option = el("option", "", text);
+          option.value = key;
+          option.hidden = !key;
+          option.disabled = disabled;
+          if (disabled && key.startsWith("saved")) option.title = "超过整份结果排序上限，请使用当前页排序";
+          menu.append(option);
+        }
+        menu.value = direction ? (pageOrder ? "page-" : "saved-") + direction : "";
+        menu.onchange = () => {
+          const [scope, target] = menu.value.split("-");
+          menu.value = direction ? (pageOrder ? "page-" : "saved-") + direction : "";
+          changeOrder(scope, index, target === "clear" ? null : target);
         };
-        th.append(b, el("small", "muted", c.type));
-        th.style.resize = "horizontal";
-        th.style.overflow = "auto";
-        tr.append(th);
+        picker.append(menu);
+        line.append(button, picker);
+      }
+      const detail = [label !== column.name && column.name, column.type, masked && "已脱敏"].filter(Boolean).join(" · ");
+      const note = el("small", "muted", detail);
+      note.title = detail;
+      th.append(line, note);
+      th.style.resize = "horizontal";
+      th.style.overflow = "auto";
+      return th;
+    }
+    const render = focusIndex => {
+      if (!page) return;
+      const query = filter.value.toLowerCase();
+      const rows = page.rows.map((row, i) => ({ row, original: page.rowIndices?.[i] ?? page.offset + i }))
+        .filter(({ row }) => !query || row.some(v => cell(v).toLowerCase().includes(query)));
+      if (pageOrder) {
+        const { index, direction } = pageOrder;
+        const sign = direction === "asc" ? 1 : -1;
+        rows.sort((a, b) => sign * compareCells(a.row[index], b.row[index]));
+      }
+      const table = el("table", "data-grid");
+      const thead = el("thead"), tr = el("tr");
+      const number = el("th", "row-number", "#");
+      number.title = "原始结果行号";
+      tr.append(number);
+      page.columns.forEach((c, i) => {
+        if (!hiddenColumns.has(i)) tr.append(columnHeader(c, i));
       });
       thead.append(tr);
       table.append(thead);
       const body = el("tbody");
-      rows.forEach((r) => {
+      rows.forEach(({ row: r, original }) => {
         const tr = el("tr");
-        tr.append(el("td", "row-number", String(page.offset + page.rows.indexOf(r) + 1)));
+        tr.append(el("td", "row-number", String(original + 1)));
         r.forEach((v, i) => {
           if (hiddenColumns.has(i)) return;
           const td = el(
@@ -240,20 +309,37 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
       });
       table.append(body);
       viewport.replaceChildren(table);
-      status.textContent = `当前页 ${rows.length} / ${page.rows.length} 行。页面过滤/排序只作用于当前页；NULL 与空字符串分别显示。`;
+      const notes = [];
+      if (savedOrder) notes.push("已保存结果按" + orderText(savedOrder));
+      if (pageOrder) notes.push("当前页按" + orderText(pageOrder));
+      if (!canSortAll()) notes.push("仅支持当前页排序" + (page.sortLimit ? "（超过整份结果排序上限）" : ""));
+      sortBar.hidden = !notes.length;
+      sortText.textContent = notes.join(" · ");
+      clearSort.hidden = !(savedOrder || pageOrder);
+      status.textContent = `当前页 ${rows.length} / ${page.rows.length} 行。过滤仅作用于当前页，行号和 CSV 保留原始顺序。`;
+      if (Number.isInteger(focusIndex))
+        viewport.querySelector('.column-sort[data-index="' + focusIndex + '"]')?.focus({ preventScroll: true });
     };
-    const load = async () => {
+    clearSort.onclick = () => changeOrder("clear");
+    const load = async (order = savedOrder, focusIndex) => {
       const token = ++sequence;
-      prev.disabled = next.disabled = true;
+      loading = true;
+      prev.disabled = next.disabled = go.disabled = limit.disabled = clearSort.disabled = true;
       viewport.setAttribute("aria-busy", "true");
-      status.textContent = "读取已保存结果…";
+      sortError.textContent = "";
+      status.textContent = order ? "正在排序已保存结果…" : "读取已保存结果…";
       try {
-        const p = await api(`/v1/results/${encodeURIComponent(id)}?offset=${offset}&limit=${limit.value}`);
+        const sort = order ? `&sortIndex=${order.index}&direction=${order.direction}` : "";
+        const p = await api(`/v1/results/${encodeURIComponent(id)}?offset=${offset}&limit=${limit.value}${sort}`);
         if (token !== sequence || !current.open) return;
+        if (order && p.rowIndices?.length !== p.rows.length) throw Error("排序结果缺少原始行号，请刷新后重试。");
         page = p;
-        trend.disabled = false;
-        trend.title = trendUnavailable(p) || "从完整结果中选择日期、总量和分项";
-        sortIndex = -1;
+        pageSize = limit.value;
+        savedOrder = order;
+        pageOrder = null;
+        const name = resultInfo?.(id)?.name?.replace(/^\d+ · /, "") || resultTitle(p);
+        heading.textContent = name;
+        heading.title = [name, p.label].filter(Boolean).join("\n");
         filter.value = "";
         if (!columnChoices.childElementCount)
           p.columns.forEach((c, i) => {
@@ -265,7 +351,7 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
               check.checked ? hiddenColumns.delete(i) : hiddenColumns.add(i);
               render();
             };
-            label.append(check, document.createTextNode(c.name));
+            label.append(check, document.createTextNode(fieldDescription(c)));
             columnChoices.append(label);
           });
         position.textContent = `${p.offset + (p.rows.length ? 1 : 0)}–${p.offset + p.rows.length} / ${p.rowCount.toLocaleString()}`;
@@ -274,27 +360,56 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
           ? `${size} · 导入于 ${p.createdAt}`
           : `${p.durationMs ?? "—"} ms · ${size} · 执行于 ${p.createdAt} · 时区 ${p.timezone ?? "未指定"}`);
         origin.textContent = p.upload ? "上传文件 · " + p.upload.filename + " · " + p.upload.sheet : "完整 SQL · 查询时间 ≠ 数据更新时间";
-        pre.textContent = p.upload ? `文件名 ${p.upload.filename}\n工作表 ${p.upload.sheet}\n导入时间 ${p.createdAt}` : p.sql ?? "";
-        copy.hidden = Boolean(p.upload) || !p.sql;
-        copy.onclick = () =>
-          navigator.clipboard.writeText(p.sql ?? "").catch(() => {
-            status.textContent = "复制失败，请手动选择 SQL";
-          });
+        if (!sourceReady) {
+          sourceReady = true;
+          pre.textContent = p.upload ? `文件名 ${p.upload.filename}\n工作表 ${p.upload.sheet}\n导入时间 ${p.createdAt}` : p.sql ?? "";
+          copy.hidden = Boolean(p.upload) || !p.sql;
+          copy.onclick = async () => {
+            if (copying) return;
+            clearTimeout(copyTimer);
+            copyError.textContent = "";
+            copying = true;
+            copy.setAttribute("aria-disabled", "true");
+            copy.textContent = "复制中…";
+            try {
+              await copyText(p.sql, current);
+              if (!current.open) return;
+              copy.textContent = "✓ 已复制";
+              copyTimer = setTimeout(() => { copy.textContent = copyLabel; }, 2000);
+            } catch {
+              copy.textContent = copyLabel;
+              copyError.textContent = "复制失败，请手动选择 SQL 复制。";
+            } finally {
+              copying = false;
+              copy.removeAttribute("aria-disabled");
+            }
+          };
+          csv.disabled = false;
+          csv.textContent = p.truncated === "none" ? "下载完整 CSV" : "下载 CSV（不完整）";
+          if (!copy.hidden) sqlPreview(source, pre, p.sql, postgres || Boolean(p.lineage));
+        }
         warning.hidden = p.truncated === "none";
         warning.textContent = `不完整结果：因 ${p.truncated} 上限被截断。分页、CSV、本地统计都无法恢复未保存的数据；请缩小范围或先聚合再查询。`;
-        csv.textContent = p.truncated === "none" ? "下载完整 CSV" : "下载 CSV（不完整）";
         const parents = p.lineage_v2?.parents.map(parent => parent.result_id).join("、") ?? p.lineage?.parent_result_id;
         if (parents) meta.textContent += ` · 派生自 ${parents}`;
         if (p.synthetic) meta.textContent += " · 含模拟数据";
-        prev.disabled = p.offset === 0;
-        next.disabled = p.nextOffset == null;
         pin.disabled = p.truncated !== "none";
-        render();
+        render(focusIndex);
         viewport.scrollTop = 0;
       } catch (error) {
-        if (token === sequence) status.textContent = error.code === "RESULT_NOT_FOUND" && expiredMessage ? expiredMessage : error.message;
+        if (token !== sequence) return;
+        offset = page?.offset ?? 0;
+        limit.value = pageSize;
+        sortError.textContent = error.code === "RESULT_NOT_FOUND" && expiredMessage ? expiredMessage : error.message;
+        status.textContent = page ? "已保留上一次成功读取的数据。" : "";
       } finally {
-        if (token === sequence) viewport.removeAttribute("aria-busy");
+        if (token === sequence) {
+          loading = false;
+          go.disabled = limit.disabled = clearSort.disabled = false;
+          prev.disabled = !page?.offset;
+          next.disabled = page?.nextOffset == null;
+          viewport.removeAttribute("aria-busy");
+        }
       }
     };
     prev.onclick = () => {
@@ -321,11 +436,22 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
     jump.onkeydown = (e) => {
       if (e.key === "Enter") go.click();
     };
-    filter.oninput = render;
-    csv.onclick = () =>
-      downloadFile(`/v1/results/${id}/data.csv`, id + ".csv").catch((e) => {
-        status.textContent = e.message;
-      });
+    filter.oninput = () => render();
+    csv.onclick = async () => {
+      if (csv.disabled) return;
+      const label = csv.textContent;
+      csvError.textContent = "";
+      csv.disabled = true;
+      csv.textContent = "准备 CSV…";
+      try {
+        await downloadFile(`/v1/results/${encodeURIComponent(id)}/data.csv`, id + ".csv");
+      } catch (error) {
+        csvError.textContent = "下载失败，请重试（" + error.message + "）";
+      } finally {
+        csv.disabled = false;
+        csv.textContent = label;
+      }
+    };
     stats.onclick = async () => {
       if (!summary.hidden) {
         summary.hidden = true;
@@ -341,10 +467,10 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
         const h = el("tr");
         ["字段", "空值率", "去重数 / 下界", "数值范围（近似）"].forEach((v) => h.append(el("th", "", v)));
         t.append(h);
-        for (const c of s.columns) {
+        for (const [index, c] of s.columns.entries()) {
           const r = el("tr");
           [
-            c.name,
+            fieldDescription(page.columns[index] ?? c),
             (100 * (c.null_rate ?? 0)).toFixed(1) + "%",
             String(c.distinct) + (c.distinct_is_lower_bound ? "+" : ""),
             c.min_approx == null ? "—" : `${c.min_approx} – ${c.max_approx}`,
@@ -387,6 +513,5 @@ export function createExplorer({ api, downloadFile, openRef, refreshContext = ()
       }
     };
     await load();
-    if (trendFields && current.open && page && trendView.hidden) trend.click();
   };
 }

@@ -111,6 +111,9 @@ function connectHop(hop: SshHopConfig, sock?: Duplex, signal?: AbortSignal): Pro
     });
     try {
       client.connect(config);
+      // SQL protocol handshakes and SSH channel control use many short packets.
+      // Only the first hop owns the underlying TCP socket.
+      if (!sock) client.setNoDelay(true);
     } catch (error) {
       signal?.removeEventListener("abort", onAbort);
       reject(error);

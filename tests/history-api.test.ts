@@ -1,3 +1,4 @@
+import { archivedEvidence } from "./archived-evidence.js";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -128,7 +129,7 @@ it("serves historical results/tasks/events and server profiles over HTTP after r
     seed(first.history); first.history.saveSession("alice", { session_id: task().session_id, status: "closed" });
     const writer = await results.create({ sessionId: task().session_id, taskId: task().id, sql: "SELECT 12", previewRows: 2 });
     writer.setColumns([{ name: "count", type: "int" }]); await writer.append([12]); const meta = await writer.finish("none", 1);
-    const { artifact } = await artifacts.createChart({ sessionId: task().session_id, taskId: task().id,
+    const { artifact } = await archivedEvidence(artifacts, results, { sessionId: task().session_id, taskId: task().id,
       spec: { result_id: meta.id, type: "table", title: "计数" } });
     const partialWriter = await results.create({ sessionId: task().session_id, sql: "SELECT label", previewRows: 1 });
     partialWriter.setColumns([{ name: "label", type: "text" }]);
@@ -179,8 +180,7 @@ it("serves historical results/tasks/events and server profiles over HTTP after r
       assert.match(module.headers.get("content-type")!, /javascript/);
     }
     const vendor = await request("/vendor/echarts.min.js");
-    assert.equal(vendor.status, 200);
-    assert.ok((await vendor.text()).length > 1_000_000);
+    assert.equal(vendor.status, 404);
     const failedResponse = await request(`/v1/results/${failedMeta.id}`);
     assert.equal(failedResponse.status, 409); assert.equal((await failedResponse.json()).error.code, "RESULT_FAILED");
     assert.equal((await (await request(`/v1/sessions/${task().session_id}`)).json()).session.status, "closed");

@@ -146,7 +146,10 @@ html[data-desktop-platform="macos"] #dMenuList {right:10px}
 .d-ask input {width:100%;padding:9px;font-size:14px}
 .d-ask footer {justify-content:flex-end}
 .d-ask button.destructive {background:var(--err);border-color:var(--err);color:#fff}
-#dToast {position:fixed;bottom:26px;left:50%;transform:translateX(-50%);color:var(--panel);background:var(--text);box-shadow:var(--shadow);border-radius:8px;padding:10px 16px;font-size:13px;z-index:99}
+#dToast {position:fixed;bottom:28px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:14px;width:max-content;max-width:calc(100vw - 56px);color:var(--panel);background:var(--text);box-shadow:var(--shadow-lg);border-radius:8px;padding:10px 16px;font-size:13px;line-height:1.5;z-index:100}
+#dToast button {display:flex;align-items:center;gap:6px;margin:-4px -8px -4px 0;padding:5px 9px;min-height:30px;color:inherit;background:color-mix(in srgb,currentColor 12%,transparent);border:0;box-shadow:none;font-size:13px}
+#dToast button:hover {background:color-mix(in srgb,currentColor 22%,transparent)}
+#dToast button:focus-visible {outline:2px solid currentColor;outline-offset:2px}
 .d-disconnected {display:grid;align-content:center;justify-items:center}
 input::-ms-reveal,input::-ms-clear {display:none}
 input[type=number]::-webkit-inner-spin-button {appearance:none}

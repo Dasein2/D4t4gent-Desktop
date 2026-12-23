@@ -290,15 +290,17 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
       const icon = make("span", "catalog-icon", "▱");
       icon.setAttribute("aria-hidden", "true");
       summary.append(icon, make("span", "catalog-scope-name", name));
-      const count = view.tableCounts?.[name];
       const primaryLabel = name === view.primary ? (state.session?.engine === "postgres" ? "默认" : "主库") : "";
-      if (Number.isSafeInteger(count) && count >= 0) {
-        const value = count.toLocaleString("zh-CN");
-        const badge = make("span", "catalog-scope-count", value);
-        badge.title = value + " 张可见表（不含视图）";
-        summary.append(badge);
+      const badge = make("span", "catalog-scope-count");
+      const count = value => {
+        badge.hidden = !Number.isSafeInteger(value) || value < 0;
+        if (badge.hidden) return;
+        badge.textContent = value.toLocaleString("zh-CN");
+        badge.title = badge.textContent + " 张可见表（不含视图）";
         summary.setAttribute("aria-label", [name, badge.title, primaryLabel].filter(Boolean).join(" · "));
-      }
+      };
+      count(view.tableCounts?.[name]);
+      summary.append(badge);
       if (primaryLabel) summary.append(make("span", "catalog-primary", primaryLabel));
       const children = make("div", "catalog-branch");
       children.tabIndex = -1;
@@ -311,7 +313,7 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
           if (!loadingScopes && !view.pages.has(name)) void loadScope(name, refreshPages);
         } else view.open.delete(name);
       };
-      groups.set(name, { branch, render });
+      groups.set(name, { branch, render, count });
       tree.append(branch);
       render();
     }
@@ -319,7 +321,8 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
       body.scrollTop = y;
       view.scroll = y;
     }
-    if (load && ready && !query) for (const name of view.open) if (!view.pages.has(name)) void loadScope(name, refreshPages);
+    if (load && ready && !query) return Promise.all([...view.open]
+      .filter(name => !view.pages.has(name)).map(name => loadScope(name, refreshPages)));
   }
 
   async function loadScopes(force = false) {
@@ -328,16 +331,27 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
     loadingScopes = true;
     updateStatus();
     try {
-      const reply = await api(url("catalog/scopes", force ? { refresh: "true" } : undefined), { signal });
+      // Scope names are already authorized at connect time. Table counts can
+      // require their own SSH handshake, so let the first page use that lane first.
+      const reply = await api(url("catalog/scopes", { counts: "false" }), { signal });
       if (signal.aborted) return;
       const previous = view.loadedAt;
       view.primary = reply.default_scope;
-      view.tableCounts = reply.table_counts;
+      view.tableCounts = null;
       view.scopes = [...reply.scopes].sort((a, b) => a === b ? 0 : a === view.primary ? -1 : b === view.primary ? 1 : a.localeCompare(b));
       if (!previous && view.scopes.length) view.open.add(view.scopes[0]);
       for (const name of view.open) if (!view.scopes.includes(name)) view.open.delete(name);
       view.loadedAt = Date.now();
-      renderTree();
+      const firstPage = renderTree();
+      void Promise.resolve(firstPage).then(async () => {
+        if (signal.aborted || panel.hidden) return;
+        const data = await api(url("catalog/scopes", force ? { refresh: "true" } : undefined), { signal });
+        if (signal.aborted || !data.table_counts) return;
+        view.tableCounts = data.table_counts;
+        // Preserve focus and scroll in the tree while counts arrive.
+        for (const [name, group] of groups) group.count(view.tableCounts[name]);
+      }).catch(() => {}); // Counts are advisory.
+
     } catch (error) {
       if (!signal.aborted) scopeError = error.message;
     } finally {
@@ -423,6 +437,7 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
     }
     if (ready && view.connectedAt !== nextConnection) {
       view.connectedAt = nextConnection;
+      view.loadedAt = 0;
       view.tableCounts = null;
       view.pages.clear();
       view.searchPages.clear();
@@ -445,7 +460,13 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
     refreshPages = false;
     if (view?.loadedAt) renderTree({ load: false });
     updateStatus();
-    if (ready) void loadScopes();
+    if (!panel.hidden) activate();
+  }
+
+  function activate() {
+    if (!ready || loadingScopes) return;
+    if (!view.loadedAt || Date.now() - view.loadedAt > 60000) void loadScopes();
+    else if (!query) for (const name of view.open) if (!view.pages.has(name)) void loadScope(name);
   }
 
   refresh.onclick = () => {
@@ -661,5 +682,5 @@ export function initCatalog({ api, state, panel, reveal, openErd, onDraft }) {
       search.focus();
     }
   });
-  return { sessionChanged, refresh: () => refresh.click(), close: () => closeObject(false) };
+  return { sessionChanged, activate, refresh: () => refresh.click(), close: () => closeObject(false) };
 }

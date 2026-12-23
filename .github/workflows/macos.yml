@@ -76,6 +76,14 @@ jobs:
           ditto -x -k desktop/release/*.zip "$RUNNER_TEMP/unpacked"
           codesign --verify --deep --strict --all-architectures "$RUNNER_TEMP/unpacked/D4t4gent.app"
           diff -qr "$image/D4t4gent.app/Contents" "$RUNNER_TEMP/unpacked/D4t4gent.app/Contents"
+      - name: Exercise the packaged analysis workspace in WebKit
+        shell: bash
+        run: |
+          set -euo pipefail
+          export D4_PLAYWRIGHT_ROOT="$RUNNER_TEMP/webkit-tests"
+          npm install --prefix "$D4_PLAYWRIGHT_ROOT" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          node "$D4_PLAYWRIGHT_ROOT/node_modules/playwright-core/cli.js" install webkit
+          node desktop/mcp-smoke.mjs "$RUNNER_TEMP/unpacked/D4t4gent.app/Contents/Resources/runtime"
       - name: Launch the packaged app and check its local workbench
         shell: bash
         run: |

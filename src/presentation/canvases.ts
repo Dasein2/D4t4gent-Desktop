@@ -11,28 +11,19 @@ import { requireUI } from "./spec.js";
 const name = z.string().trim().min(1).max(64).regex(/^[^<>\p{C}]+$/u);
 const taskId = z.string().regex(/^task_[a-z0-9]{20}$/);
 const revision = z.int().min(1).max(1_000_000);
-const theme = z.enum(["default", "ocean", "forest", "sunset"]);
-const layout = z.enum(["auto", "stack", "pair"]);
-const component = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,31}$/);
-const style = z.strictObject({ theme, layout, zoom: z.boolean(), legend: z.boolean(), labels: z.boolean(), hidden: z.array(component).max(16) });
-const initial: z.infer<typeof style> = { theme: "default", layout: "auto", zoom: false, legend: true, labels: false, hidden: [] };
 const create = z.strictObject({ title: name, task_id: taskId });
 const command = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("rename"), revision, title: name }),
   z.strictObject({ action: z.literal("favorite"), revision, favorite: z.boolean() }),
   z.strictObject({ action: z.literal("restore"), revision, version: revision }),
   z.strictObject({ action: z.literal("replace"), revision, task_id: taskId }),
-  z.strictObject({ action: z.literal("style"), revision, style: style.partial() }),
   z.strictObject({ action: z.literal("interact"), revision, input: z.unknown() }),
-  z.strictObject({ action: z.literal("scenario"), revision, title: name, ref: z.string().max(100), shifts: z.tuple([z.int().min(-100).max(300),z.int().min(-100).max(300)]) }),
   z.strictObject({ action: z.literal("delete"), revision }),
 ]);
 interface Version {
-  scenarios?: {title: string; ref: string; shifts: number[]}[];
   revision: number;
   task_id: string;
   saved: SavedPresentation;
-  style: typeof initial;
   at: string;
   action: string;
 }
@@ -106,7 +97,7 @@ export class CanvasStore {
     const items = [];
     for (const b of data.boards) {
       const v = latest(b);
-      // Reauthorize each head against the current shared asset and its upstream lineage.
+      if (!v.saved.live) continue;
       await this.runtime.read(owner, this.task(session, owner, v.task_id), v.saved);
       items.push(describe(b));
     }
@@ -123,9 +114,27 @@ export class CanvasStore {
     this.check(session, owner);
     // Only rename the transport envelope AFTER validating the original evidence digest.
     for (const message of snapshot.messages) if ("createSurface" in message) message.createSurface.surfaceId = id;
-    return { ...describe(board), version: v.revision, scenarios: v.scenarios ?? [], source_task: v.task_id, style: style.parse(v.style),
+    return { ...describe(board), version: v.revision, source_task: v.task_id,
       versions: versions(board),
       snapshot: { ...snapshot, revision: v.revision } };
+  }
+  private referencedVersion(session: string, owner: string, id: string, number: number, source: string, history: boolean) {
+    const board = this.load(session, owner).boards.find(b => b.id === id);
+    if (!board) throw missing();
+    const v = history ? board.versions.find(v => v.revision === number) : latest(board);
+    if (!v || v.revision !== number || v.task_id !== source)
+      throw new AppError("REVISION_CONFLICT", "画布已变化，请重新打开后选择版本。");
+    return v;
+  }
+  assertVersion(session: string, owner: string, id: string, number: number, source: string, history = false) {
+    this.referencedVersion(session, owner, id, number, source, history);
+  }
+  /** Recheck the original bindings and the board head, including a concurrent restore or removal. */
+  async reference(session: string, owner: string, id: string, number: number, source: string, history = false) {
+    const v = this.referencedVersion(session, owner, id, number, source, history);
+    await this.runtime.read(owner, this.task(session, owner, source), v.saved);
+    this.assertVersion(session, owner, id, number, source, history);
+    return v.saved;
   }
   async add(session: string, owner: string, raw: unknown) {
     const input = create.parse(raw);
@@ -134,7 +143,7 @@ export class CanvasStore {
       requireUI(data.boards.length < 20, "每个会话最多保存 20 份画布");
       const saved = await this.source(session, owner, input.task_id);
       const board: Board = { id: "board_" + randomUUID().replaceAll("-", ""), title: input.title, favorite: false,
-        versions: [{ revision: 1, at: new Date().toISOString(), action: "create", saved, task_id: input.task_id, style: initial }] };
+        versions: [{ revision: 1, at: new Date().toISOString(), action: "create", saved, task_id: input.task_id }] };
       data.boards.push(board);
       this.commit(data);
       return describe(board);
@@ -157,34 +166,21 @@ export class CanvasStore {
       if (!base) throw missing();
       const task = this.task(session, owner, base.task_id);
       // interact() runs the same published-view, authorization and digest checks before saving.
-      const checked = input.action === "interact" ? undefined : await this.runtime.read(owner, task, base.saved);
+      if (input.action !== "interact") await this.runtime.read(owner, task, base.saved);
       let snapshot: PresentationSnapshot | undefined;
       const next: Version = { ...base, revision: head.revision + 1, at: new Date().toISOString(), action: input.action };
       if (input.action === "rename") board.title = input.title;
       if (input.action === "favorite") board.favorite = input.favorite;
-      if (input.action === "style") {
-        next.style = style.parse({ ...base.style, ...input.style });
-        const nodes = base.saved.spec.components;
-        for (const key of next.style.hidden) requireUI(key !== "root" && nodes.some(n => n.id === key && ["DataTable", "ECharts", "VegaLite", "Mermaid"].includes(n.component)), "只能隐藏已有图表或表格");
-      }
       if (input.action === "replace") {
         next.saved = await this.source(session, owner, input.task_id);
         next.task_id = input.task_id;
-        next.scenarios = [];
-        next.style = { ...head.style, hidden: [] };
-      }
-      if (input.action === "scenario") {
-        requireUI(checked?.review.refs.includes(input.ref) && input.ref.startsWith("res_"), "模拟基准必须是已复核单元格");
-        const items = (base.scenarios ?? []).filter(x=>x.title !== input.title);
-        requireUI(items.length < 8, "每份画布最多 8 个方案，可使用已有名称更新");
-        next.scenarios = [...items, { title:input.title, ref:input.ref, shifts:input.shifts }];
       }
       if (input.action === "interact") {
         const body = z.object({ surface_id: z.literal(id), revision: z.literal(head.revision) }).passthrough().parse(input.input);
         const request = InteractionRequest.parse({ ...body, surface_id: base.saved.surface_id, revision: base.saved.revision });
         const result = await this.runtime.interact(owner, task, base.saved, request);
         next.saved = result.saved;
-        if (result.snapshot.mode === "state" && next.saved.spec.components[0]?.component === "Trend") {
+        if (result.snapshot.mode === "state") {
           // A canvas may have been renamed or restored. Its revisions are independent of the task's.
           snapshot = { ...result.snapshot, base_revision: head.revision, revision: next.revision };
         }

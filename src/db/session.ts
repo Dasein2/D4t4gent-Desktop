@@ -55,7 +55,7 @@ export interface SessionSnapshot {
   label?: string;
   environment: string;
   capabilities: SessionCapabilities;
-  queries: { used: number; limit: number };
+  queries: { used: number };
   datasets: number;
   created_at: string;
   last_used_at: string;
@@ -302,7 +302,7 @@ export class DbSession {
       ...(this.shared ? { assetRef: this.shared.ref, label: this.shared.name } : { host: this.config.host, label: this.config.label }),
       environment: this.capabilities.environment,
       capabilities: this.capabilities,
-      queries: { used: this.queryCount, limit: this.app.budgets.maxQueries },
+      queries: { used: this.queryCount },
       datasets: this.datasets.size,
       created_at: this.createdAt.toISOString(),
       last_used_at: this.lastUsedAt.toISOString(),
@@ -361,7 +361,7 @@ export class DbSession {
     if (this.closed || this.unavailableReason || this.pendingSource || this.expiresAt.getTime() <= now ||
         now - this.lastSourceAt < interval) return;
     // Never reconnect or replay a business query here. Keep a diagnostic for failures without
-    // treating background traffic as user activity or consuming the analysis query budget.
+    // treating background traffic as user activity or counting it as an analysis query.
     await this.run(() => this.engine.keepAlive!(), false).catch((error: unknown) =>
       this.audit({ action: "source_keepalive", outcome: "error", code: sourceError(error).code }));
   }
@@ -440,7 +440,6 @@ export class DbSession {
         }
         if (signal.aborted) throw new AppError("QUERY_CANCELLED", "已停止查询。");
         this.assertSourceAvailable();
-        this.assertQueryBudget();
         this.queryCount++;
         const rows: unknown[][] = [];
         let bytes = 0, full = false;
@@ -469,7 +468,7 @@ export class DbSession {
         const columns = stats.columns.map(c => settings.masking.some(r => r.column.toLowerCase() === c.name.toLowerCase())
           ? { name: c.name, type: "text", masked: true } : c);
         return { rows, columns, bytes, truncated, durationMs: stats.durationMs, warnings: [...warnings, ...stats.warnings],
-          queries: { used: this.queryCount, limit: this.app.budgets.maxQueries } };
+          queries: { used: this.queryCount } };
       } catch (error) {
         const normalized = sourceError(error, this.unavailableReason);
         await this.audit({ action: "desktop_read", outcome: signal.aborted ? "cancelled" : "error", code:normalized.code });
@@ -513,6 +512,7 @@ export class DbSession {
     sql: string,
     options: {
       label?: string;
+      columnLabels?: { field: string; label: string }[];
       taskId?: string;
       maxRows?: number;
       timeoutMs?: number;
@@ -533,7 +533,7 @@ export class DbSession {
         if (guard.kind === "explain")
           throw new AppError(
             "INVALID_INPUT",
-            "Use query_explain for plans; EXPLAIN ANALYZE must be explicitly requested and budgeted there",
+            "Use query_explain for plans; EXPLAIN ANALYZE must be explicitly requested there",
           );
         const settings = analysisOptions(this.app);
         const key = JSON.stringify([sql, options.maxRows ?? this.app.budgets.maxResultRows]);
@@ -584,7 +584,6 @@ export class DbSession {
               inspection as unknown as Record<string, unknown>,
             );
         }
-        this.assertQueryBudget();
         const usage = (await this.results.listBySession(this.id)).reduce((n, r) => n + r.bytes, 0);
         if (usage >= settings.maxSessionBytes)
           throw new AppError(
@@ -664,6 +663,21 @@ export class DbSession {
           if (timedOut) throw new AppError("QUERY_TIMEOUT", `Query exceeded ${timeoutMs} ms and was cancelled`);
           const meta = await writer.finish(stats.truncated, stats.durationMs);
           meta.warnings = [...warnings, ...stats.warnings];
+          // Treat annotations as display text only. Ignore missing or ambiguous matches.
+          if (options.columnLabels?.length) {
+            const labels = new Map<string, string>();
+            for (const { field, label } of options.columnLabels) {
+              const text = label.trim();
+              if (/\p{Script=Han}/u.test(text) && !/[\p{Cc}\p{Cf}]/u.test(text))
+                labels.set(field, labels.has(field) ? "" : text);
+            }
+            const seen = new Set<string>();
+            for (const { name } of meta.columns) {
+              if (seen.has(name)) labels.delete(name);
+              seen.add(name);
+            }
+            meta.columns = meta.columns.map(c => labels.get(c.name) ? { ...c, displayName: labels.get(c.name) } : c);
+          }
           meta.timezone = options.business?.timezone ?? this.config.timezone;
           meta.business = options.business;
           if (this.shared?.version !== undefined) {
@@ -728,14 +742,12 @@ export class DbSession {
   ): Promise<{ result: ResultMeta; plan: Awaited<ReturnType<Engine["explain"]>> }> {
     return this.run(() =>
       this.results.serializeWrite(this.id, async () => {
-        this.assertQueryBudget();
         this.guard(sql, { requireSelect: true });
         if (options.analyze && analysisOptions(this.app).preflight !== "off") {
           const estimate = await this.preflightDirect(sql, options.signal);
           if (estimate.blocked && analysisOptions(this.app).preflight === "enforce")
             throw new AppError("QUERY_COST_EXCEEDED", "EXPLAIN ANALYZE estimate exceeds policy", estimate);
         }
-        this.assertQueryBudget();
         if (!this.capabilities.features.explain || (options.analyze && !this.capabilities.features.explainAnalyze))
           throw new AppError("FEATURE_UNSUPPORTED", "Requested plan capability is unavailable on this engine");
         this.queryCount += 1;
@@ -916,7 +928,6 @@ export class DbSession {
     method: "head" | "random" = "head",
   ): Promise<ProfileResult> {
     const result = await this.run(async () => {
-      this.assertQueryBudget();
       this.queryCount++;
       const described = await this.measure("metadata", () => this.engine.describeObject(this.selectedSchema(schema), name));
       if (!this.isInScope(described.object.schema)) {
@@ -1255,7 +1266,6 @@ export class DbSession {
         blocked: settings.preflight === "enforce",
         warnings: ["Cost estimates unavailable on this engine; timeout/row/byte limits still apply."],
       };
-    this.assertQueryBudget();
     this.queryCount++;
     try {
       const plan = await this.measure("preflight", () => this.planDirect(sql, this.queryTimeoutMs(5000), false, signal));
@@ -1376,15 +1386,6 @@ export class DbSession {
         : "bounded catalog sample, not a complete inventory",
       failures: descriptions.filter((d) => "error" in d),
     };
-  }
-
-  private assertQueryBudget(): void {
-    if (this.queryCount >= this.app.budgets.maxQueries) {
-      throw new AppError(
-        "QUERY_BUDGET_EXCEEDED",
-        `Session query budget of ${this.app.budgets.maxQueries} is exhausted`,
-      );
-    }
   }
 
   private isInScope(schema: string): boolean {

@@ -1,11 +1,10 @@
 ---
 name: generative-ui
-description: Use supported result-bound interaction patterns for a data answer.
+description: Compose inline d4-iui controls and simulations for conversational answers.
 ---
 
-# Generative UI
+# Interactive answers
 
-- Match the interaction to the question. Use a filterable table for inspecting existing rows and a scenario control for a supported formula with an explicit fixed assumption.
-- Anchor numbers and chart inputs to authorized saved result cells. Show metric meaning, units, and evidence near the relevant control.
-- Reuse the same dataset for presentation-only adjustments. A scope or calculation change requires a new validated result.
-- Choose currently declared tools and the response protocol in the system prompt. The current application can display stored chart artifacts and supported d4t4-view blocks. Future presentation components require their verified catalog and runtime binding contract.
+Choose an interaction that helps answer the question. Ordinary answers can stay in Markdown. When interactive answers are enabled, interleave d4-iui blocks with prose. Keep linked controls in one block. Use the built-in design, simple scalar state, supported expressions and accessible controls. Keep all data components visible and unconditional. Omit scripts, raw styles, external resources, forms, navigation and tools.
+
+For observations follow the active evidence rules. Start the first block with exact data declarations for the authorized results. Use empty Chart, DataTable or Metric tags. Use selected to read the chosen row of the first projection. Label simulations and their assumptions. Keep the original finding and its evidence in prose. Reuse the same authorized results for layout changes. For a purely conceptual example omit data declarations and bound components.

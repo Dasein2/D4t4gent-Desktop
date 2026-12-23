@@ -177,9 +177,10 @@ export function mountConnectionUI({ root, fields: f, report, request, addGroup, 
   const [basic, tls, transport, advanced] = pages;
   const buttons = [];
   const prefix = shared ? "shared-" : "personal-";
-  let revision = 0, editing = false, analysis, production, color, loading = false;
-  function invalidate() {
+  let revision = 0, configRevision = 0, editing = false, analysis, production, color, loading = false;
+  function invalidate(configChanged = true) {
     revision++;
+    if (configChanged) configRevision++;
     report("");
   }
   function show(index, focus = false) {
@@ -511,7 +512,7 @@ export function mountConnectionUI({ root, fields: f, report, request, addGroup, 
   const update = event => {
     const target = event.target;
     if (target.closest(".ssh-trust")) return;
-    invalidate();
+    invalidate(target !== f.name && target !== f.group && !f.groupEdit?.contains(target));
     if (editing && [f.engine, f.host, f.port, f.user, route, proxy, proxyPort, f.sslMode, f.sslName, f.sslCa, cert].includes(target))
       f.password.placeholder = "目标已更改，请重新输入密码";
     if (f.engine === target && f.port) f.port.value = engines[f.engine.value][1];
@@ -521,6 +522,7 @@ export function mountConnectionUI({ root, fields: f, report, request, addGroup, 
   root.addEventListener("change", update);
   root.addEventListener("invalid", e => revealField(e.target), true);
   return { sshActions, cert, show, reset, sync, revealField, extend, invalidate, get revision() { return revision; },
+    get configRevision() { return configRevision; },
     get usesSsh() { return route.value === "ssh"; }, get picking() { return !picker.hidden; },
     clear() {
       invalidate();

@@ -45,6 +45,12 @@ export function createTaskActivity(host, { task = {}, load, onEvents = () => {},
   }
   draw();
 
+  function markUnfinishedCalls() {
+    for (const card of body.querySelectorAll?.(".tool[data-call]:not([data-finished])") ?? []) {
+      const meta = card.querySelector(".meta");
+      if (meta) meta.textContent = "未收到结果";
+    }
+  }
   async function loadDetails() {
     if (!load || loaded || loading || !root.open) return;
     loading = true;
@@ -54,6 +60,7 @@ export function createTaskActivity(host, { task = {}, load, onEvents = () => {},
       if (!root.isConnected) return;
       body.replaceChildren();
       onEvents(result.events || [], body);
+      if (finished) markUnfinishedCalls();
       counts = { ...counts, ...result.summary };
       duration = counts.duration_ms ?? duration;
       if (!body.childNodes.length) body.textContent = "没有可展示的中间消息（历史可能已清理）。";
@@ -104,7 +111,8 @@ export function createTaskActivity(host, { task = {}, load, onEvents = () => {},
       duration = Number.isFinite(result.execution_ms) ? result.execution_ms : Number.isFinite(result.duration_ms) ? result.duration_ms : Number.isFinite(end) ? Math.max(0, end - started) : Math.max(0, now() - started);
       if (result.activity) counts = { ...counts, ...result.activity };
       finished = true;
-      root.open = false;
+      markUnfinishedCalls();
+      if (!body.contains?.(document.activeElement)) root.open = false;
       // Plain answers without tools or intermediate messages need no empty disclosure.
       root.hidden = !load && !body.childNodes.length;
       draw();

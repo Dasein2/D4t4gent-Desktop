@@ -9,7 +9,7 @@ export function createProcessRenderer({ escapeHtml, renderMarkdown, openResult, 
     }
     if (event.type === "retry" || event.type === "notice") {
       const text = event.type === "retry" ? "retry #" + data.attempt + ": " + data.error
-        : data.code + (data.max_turns ? " (max " + data.max_turns + " turns)" : "") + (data.text ? ": " + data.text : "");
+        : data.code + (data.text ? ": " + data.text : "");
       host.append(statusNote(text, "warn")); return;
     }
     if (event.type === "tool_started") {

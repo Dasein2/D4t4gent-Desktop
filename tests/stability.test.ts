@@ -12,9 +12,9 @@ import { until } from "./support.js";
 
 it("projects every optional and core schema without rewriting executable parameters", () => {
   const stub = () => {};
-  const tools = createDatabaseTools({ db: {}, budgets: {}, loadSkill: stub, publishPresentation: stub,
+  const tools = createDatabaseTools({ db: {}, budgets: {}, loadSkill: stub,
     executeCode: stub, workspaceList: stub, revealGroup: stub } as unknown as ToolRuntime);
-  assert.ok(tools.length >= 27);
+  assert.ok(tools.length >= 23 && !tools.some(t=>t.name.startsWith("chart_")));
   const original = JSON.stringify(tools);
   for (const api of ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"]) {
     for (const tool of tools) {
@@ -42,15 +42,13 @@ it("binds reviewed numeric cells with exact decimal rounding and excludes other 
   const h = await harness((turn, ids) => {
     if (!turn) return plan;
     if (turn === 1) return { name: "query_execute", args: { sql: "SELECT 135.625::numeric AS median FROM sales LIMIT 1" } };
-    if (turn <= 3) return { name: "analysis_review", args: { status: "supported", findings: [
-      { label: "中位数", column: turn === 2 ? "wrong" : "median", value_ref: ids[0] + "#row=0&col=0", format: "currency" }] } };
-    return { content: "[[findings]]" };
+    return { content: "- 中位数 **135.63**（" + ids[0] + "#row=0&col=0）" };
   });
   try {
     const { task, events } = await h.run("中位数");
     assert.equal(task.status, "succeeded", JSON.stringify(task.error));
-    assert.equal(task.evidence_status, "bound");
-    assert.ok(events.some(e => e.data.error_code === "ANALYSIS_REVIEW_REQUIRED"));
+    assert.equal(task.evidence_status, "sourced");
+    assert.ok(!events.some(e => e.data.error_code === "ANALYSIS_REVIEW_REQUIRED"));
     assert.equal(task.answer, "- 中位数 **135.63**（" + h.ids[0] + "#row=0&col=0）");
     assert.equal((await h.session.db.readResult(h.ids[0]!, 0, 1)).rows[0]![0], "135.625");
     assert.equal(usesParentEvidence(task, { refs: [], status: "supported", limitations: [],
@@ -63,14 +61,13 @@ it("stops local retry storms, refuses mental arithmetic and resumes a failed vie
     if (phase === 1) return turn ? { content: "尚未生成" } : queries[0]!;
     if (phase === 2) {
       if (!turn) return plan;
-      if (turn === 1) return { name: "presentation_publish", args: { dashboard: {
-        result_id: ids.at(-1), title: "销售额", dimension: "region", measure: "amount", rows: [0, 1] } } };
-      return { content: "[[dashboard]]" };
+      const ref = ids.at(-1)+"#row=0&col=1";
+      return {content:'华东销售额 123.4500 '+ref+'\n```d4-ui\ndata ["region","amount"]\n<bars labels={rows.map(r=>r[0])} values={rows.map(r=>r[1])}/>\n```'};
     }
     if (!turn) return queries[0]!;
     if (turn <= 2) return { name: "result_transform", args: { source: { kind: "result", id: ids[0] }, sql: "SELECT sum(amount) FROM data" } };
     return { content: "我推算为 1621.20" };
-  });
+  }, {intelligentUI:true});
   try {
     let attempts = 0;
     h.session.db.resultSql = async () => { attempts++; throw workerExit(null, "SIGKILL", true, false); };

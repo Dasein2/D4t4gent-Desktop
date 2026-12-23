@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ConnectionConfig, sameConnectionTarget } from "../src/db/types.js";
 import { ProfileStore } from "../src/db/profiles-store.js";
@@ -66,6 +66,69 @@ test("legacy and account profiles encrypt mTLS keys and never return them in edi
     const noSecret = profiles.save("alice", "无密码", connection, false);
     assert.doesNotMatch(JSON.stringify(profiles.reveal("alice", noSecret.name)), /hidden-/);
     assert.throws(() => profiles.save("alice", "../报表", connection, true));
+  } finally { await cleanup(app); }
+});
+
+test("renaming profiles preserves credentials through restarts, pin updates and name reuse", async () => {
+  const app = await testConfig();
+  try {
+    const file = join(app.dataDir, "profiles.json");
+    const profiles = new ProfileStore(file, "test-key");
+    const connection = ConnectionConfig.parse({ ...base, ssh: { hops: [{
+      host: "jump", username: "reader", auth: { method: "password", password: "hidden-ssh" },
+    }] } });
+    for (const owner of ["legacy", "account/example"]) {
+      const { id } = profiles.save(owner, "旧名称", connection, true, "原分组");
+      const ciphertext = async () => JSON.parse(await readFile(file, "utf8")).profiles.find((p: { id: string }) => p.id === id).secret;
+      const original = await ciphertext();
+      profiles.updateMetadata(owner, "旧名称", { edit: { id, name: "新名称" } });
+      profiles.updateMetadata(owner, "新名称", { edit: { id, name: "中文名称" }, group: "归档" });
+      if (owner === "legacy") assert.equal(await ciphertext(), original);
+      else assert.notEqual(await ciphertext(), original);
+      assert.equal(profiles.get(owner, "旧名称"), undefined);
+      const reopened = new ProfileStore(file, "test-key");
+      assert.equal(reopened.getById(owner, id)?.name, "中文名称");
+      assert.equal(reopened.getById(owner, id)?.group, "归档");
+      assert.deepEqual(reopened.reveal(owner, "中文名称"), connection);
+      profiles.updateMetadata(owner, "中文名称", { edit: { id, name: "旧名称" } });
+      assert.deepEqual(new ProfileStore(file, "test-key").reveal(owner, "旧名称"), connection);
+      profiles.updateMetadata(owner, "旧名称", { edit: { id, name: "中文名称" } });
+      const replacement = profiles.save(owner, "旧名称", base, true);
+      assert.notEqual(replacement.id, id);
+      assert.throws(() => profiles.save(owner, "旧名称", base, true, undefined, { id, name: "重用" }), { code: "ASSET_CHANGED" });
+      profiles.pinHostKey(owner, "中文名称", 0, "pin");
+      assert.equal(new ProfileStore(file, "test-key").connectionById(owner, id)?.ssh?.hops[0]?.hostFingerprint, "pin");
+    }
+    assert.doesNotMatch(await readFile(file, "utf8"), /hidden-/);
+  } finally { await cleanup(app); }
+});
+
+test("only an authenticated rename preserves a desktop grant across restarts", async () => {
+  const app = await testConfig();
+  try {
+    const file = join(app.dataDir, "profiles.json"), owner = "account/desktop";
+    const profiles = new ProfileStore(file, "test-key");
+    const { id } = profiles.save(owner, "原名", base, true);
+    const revision = profiles.connectionRevision(owner, id);
+    assert.ok(revision);
+    profiles.updateMetadata(owner, "原名", { edit: { id, name: "改名" } });
+    profiles.updateMetadata(owner, "改名", { edit: { id, name: "再改名" } });
+    const reopened = new ProfileStore(file, "test-key");
+    assert.equal(reopened.connectionRevision(owner, id), revision);
+    const renamed = JSON.parse(await readFile(file, "utf8")).profiles[0];
+    const receipt = renamed.sealedRevision;
+    assert.ok(receipt);
+    // Previous releases can read the name-bound secret and may overwrite it on save.
+    delete renamed.sealedRevision;
+    await writeFile(file, JSON.stringify({ version: 1, profiles: [renamed] }));
+    assert.deepEqual(new ProfileStore(file, "test-key").reveal(owner, "再改名"), base);
+    reopened.save(owner, "再改名", { ...base, password: "changed" }, true);
+    const updated = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(updated.profiles[0].sealedRevision, undefined);
+    // Simulate an old writer retaining the metadata when updating the pinned SSH key.
+    updated.profiles[0].sealedRevision = receipt;
+    await writeFile(file, JSON.stringify(updated));
+    assert.notEqual(new ProfileStore(file, "test-key").connectionRevision(owner, id), revision);
   } finally { await cleanup(app); }
 });
 

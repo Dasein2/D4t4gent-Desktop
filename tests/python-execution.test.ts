@@ -128,16 +128,8 @@ it("fails closed without a healthy pinned runner and rejects oversized or invali
       image, join(app.dataDir, "audit"));
     const { datasets } = await simulation.execute(task(), request);
     assert.equal(datasets[0]!.synthetic, true);
-    let reviewed = false;
-    const workflow = {
-      db: { readResult: (id: string, offset: number, limit: number) => store.read(id, offset, limit) },
-      setAnalysisReview: () => { reviewed = true; },
-    } as unknown as ToolRuntime;
-    const review = analysisWorkflowTools(workflow).find(tool => tool.name === "analysis_review")!;
-    const refs = [`${datasets[0]!.result_id}#row=0&col=0`];
-    await assert.rejects(review.execute("review", { status: "supported", refs }), { code: "ANALYSIS_REVIEW_REQUIRED" });
-    await review.execute("review", { status: "limited", refs, limitations: ["Simulation"] });
-    assert.ok(reviewed);
+    assert.ok(!analysisWorkflowTools({} as ToolRuntime).some(tool => tool.name === "analysis_review"));
+    assert.ok(datasets[0]!.result_id);
   } finally {
     await cleanup(app);
   }
@@ -231,8 +223,6 @@ print("private-python-marker")`;
     const call = step === 1 || step === 3 ? compute : step === 2 ? {
       name: "analysis_plan", args: { kind: "descriptive", delivery: "answer", scope_status: "ready",
         metric: "saved fixture totals", definition_basis: "explicit fixture definition" },
-    } : step === 4 ? {
-      name: "analysis_review", args: { status: "supported", refs: [`${saved}#row=0&col=0`] },
     } : undefined;
     const delta = call ? { role: "assistant", tool_calls: [{ index: 0, id: `fixture_${step}`, type: "function",
       function: { name: call.name, arguments: JSON.stringify(call.args) } }] }

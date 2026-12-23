@@ -52,19 +52,39 @@
     }).catch(() => { previous = ""; toast("设置暂时无法保存，请检查本机可用空间。"); });
     return writing;
   }
-  function toast(message) {
-    let item = $("dToast");
-    if (!item) {
-      item = document.createElement("div");
-      item.id = "dToast"; item.setAttribute("role","status");
-      document.body.append(item);
-    }
-    item.textContent = message; item.hidden = false;
+  function toast(message, saved = false) {
     clearTimeout(timer);
-    timer = setTimeout(() => item.hidden = true, 3600);
+    $("dToast")?.remove();
+    // A modal makes the rest of the page inert, regardless of z-index.
+    const host = document.activeElement?.closest("dialog:modal") || [...document.querySelectorAll("dialog:modal")].at(-1) || document.body;
+    const item = document.createElement("div");
+    item.id = "dToast";
+    item.setAttribute("role", "status");
+    host.append(item);
+    item.textContent = message;
+    const scheduleDismiss = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => item.remove(), saved ? 6500 : 3600);
+    };
+    if (saved) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.innerHTML = icon("folder") + "打开文件夹";
+      open.onclick = async () => {
+        item.remove();
+        const response = await action("open-exports");
+        if (response && !response.ok) toast("无法打开导出目录，请在「存储位置」中查看。");
+      };
+      item.append(open);
+      item.onmouseenter = open.onfocus = () => clearTimeout(timer);
+      item.onmouseleave = open.onblur = () => {
+        if (item.isConnected && !item.matches(":hover, :focus-within")) scheduleDismiss();
+      };
+    }
+    scheduleDismiss();
   }
   window.addEventListener("d4-export-failed", () => toast("未能导出文件，请检查「存储位置」里的导出目录和磁盘空间。"));
-  window.addEventListener("d4-export-saved", () => toast("文件已保存。可在应用菜单的「存储位置」中查看导出目录。"));
+  window.addEventListener("d4-export-saved", () => toast("✓ 文件已保存", true));
   function ask(kind, message, value) {
     return new Promise(resolve => {
       const input = kind === "prompt", alert = kind === "alert";

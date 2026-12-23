@@ -9,7 +9,7 @@ import type { TaskEvent } from "../src/agent/events.js";
 import type { SandboxManager } from "../src/analysis/execution/sandbox-manager.js";
 import { cleanup, testConfig, until } from "./support.js";
 
-export type Step = { name: string; args: unknown } | { content: string };
+export type Step = { name: string; args: unknown } | { content: string; chunks?: string[]; hold?: Promise<void> };
 export type Defer = { promise: Promise<void>; resolve: () => void };
 export const defer = (): Defer => {
   let resolve!: () => void;
@@ -19,33 +19,37 @@ export const defer = (): Defer => {
 
 export const plan = { name: "analysis_plan", args: { kind: "descriptive", delivery: "report", scope_status: "ready", metric: "fixture", definition_basis: "fixture" } };
 export const queries = [{ name: "query_execute", args: { sql: "SELECT region, amount, orders, day::text AS day, target FROM sales" } }, { name: "query_execute", args: { sql: "SELECT * FROM stores" } }];
-export const view = (sales: string, stores: string, kind = "bar") => ({
-  version: 1,
-  components: [
-    { component: "Column", id: "root", children: ["head", "controls", "grid"] },
-    { component: "Card", id: "head", children: ["title", "metric", "whatif"] },
-    { component: "Text", id: "title", label: "区域销售" },
-    { component: "Metric", id: "metric", result_id: sales, field: "amount", row: 0, label: "华东销售额" },
-    { component: "WhatIf", id: "whatif", result_id: sales, field: "amount", row: 0, label: "华东销售额情景" },
-    { component: "Row", id: "controls", children: ["region", "price", "date"] },
-    { component: "Select", id: "region", field: "region", label: "地区", result_id: sales, link: [{ result_id: stores, field: "region" }] },
-    { component: "Slider", id: "price", field: "amount", label: "金额", result_id: sales },
-    { component: "DateRange", id: "date", field: "day", label: "日期", result_id: sales },
-    { component: "Grid", id: "grid", children: ["chart", "rows", "detail"] },
-    { component: "ECharts", id: "chart", kind, fields: ["region", "amount"], result_id: sales },
-    { component: "DataTable", id: "rows", fields: ["region", "amount", "orders", "day"], result_id: sales },
-    { component: "DataTable", id: "detail", fields: ["region", "store", "amount"], result_id: stores },
-  ],
-});
-export const CHART_SLOT = 10;
+export const fence = (source: string) => "\n```d4-ui\n" + source.trim() + "\n```";
+export const salesUI = 'data ["region","amount"]\nconst [selected,select]=useState(0)\n<box><bars labels={rows.map(r=>r[0])} values={rows.map(r=>r[1])} value={selected} onChange={select}/><cell field="amount" row={selected}/></box>';
+export const twoResults = (ids:string[]) => [
+  'data '+ids[0]+' ["region","amount"]',
+  'data '+ids[1]+' ["region","store","amount"]',
+  'const [selected,select]=useState(0)',
+  'const stores=datasets[1].rows',
+  '<box><bars labels={rows.map(r=>r[0])} values={rows.map(r=>r[1])} value={selected} onChange={select}/>',
+  '<cell field="amount" row={selected}/><table dataset={1} headers={datasets[1].fields} rows={stores.filter(r=>r[0]===rows[selected][0])}/></box>'
+].join("\n");
+export function reviewedSales(turn:number,ids:string[],source=salesUI): Step {
+  if (turn === 0) return plan;
+  if (turn === 1) return queries[0]!;
+  const ref = ids.at(-1)+"#row=0&col=1";
+  return {content:"华东销售额 123.4500 "+ref+(source ? fence(source) : "")};
+}
+export function reviewedPair(turn:number,ids:string[],source=twoResults(ids)): Step {
+  if (!turn) return plan;
+  if (turn <= 2) return queries[turn - 1]!;
+  const refs = [ids[0]+"#row=0&col=1",ids[1]+"#row=0&col=2"];
+  return {content:"华东销售额 123.4500 "+refs[0]+"，门店明细 60.00 "+refs[1]+fence(source)};
+}
 
 /** One service, one loopback model and one HTTP app over a synthetic PGlite source. */
 export async function harness(script: (turn: number, ids: string[], phase: number) => Step | Promise<Step>,
-  flags: { imageInput?: boolean; onRequest?: (payload: any) => void;
+  flags: { imageInput?: boolean; intelligentUI?: boolean; onRequest?: (payload: any) => void;
     coreTools?: boolean; presentation?: boolean; canvases?: boolean; leanTools?: boolean; compactTools?: boolean; uiEvents?: boolean; sandbox?: { manager: SandboxManager; owners?: string[]; science?: boolean }; owner?: string } = {}) {
   const app = await testConfig();
   app.analysisWorkspace = true;
   app.presentation = flags.presentation ?? true;
+  app.intelligentUI = flags.intelligentUI;
   app.coreTools = flags.coreTools;
   app.uiEvents = flags.uiEvents ?? true;
   app.compactTools = flags.compactTools;
@@ -86,6 +90,11 @@ export async function harness(script: (turn: number, ids: string[], phase: numbe
       ? { role: "assistant", tool_calls: [{ index: 0, id: "call_" + turn, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
       : { role: "assistant", content: "content" in step ? step.content : "" };
     res.writeHead(200, { "content-type": "text/event-stream" });
+    if ("chunks" in step && step.chunks) for (const content of step.chunks) {
+      res.write("data: " + JSON.stringify({ id:"fixture", model:"ui-test", choices:[{index:0,delta:{role:"assistant",content},finish_reason:null}] }) + "\n\n");
+      await new Promise(resolve=>setTimeout(resolve,155));
+    }
+    if ("hold" in step) await step.hold;
     for (const choice of [{ index: 0, delta, finish_reason: null }, { index: 0, delta: {}, finish_reason: call ? "tool_calls" : "stop" }]) {
       res.write("data: " + JSON.stringify({ id: "fixture", model: "ui-test", choices: [choice] }) + "\n\n");
     }
@@ -111,8 +120,8 @@ export async function harness(script: (turn: number, ids: string[], phase: numbe
   await start();
   let session = await service!.createSession(config, owner);
   const live = new Map<string, TaskEvent[]>();
-  const submit = (goal: string) => {
-    const task = session.submit(goal);
+  const submit = (goal: string, options?: Parameters<typeof session.submit>[1]) => {
+    const task = session.submit(goal,options);
     const events: TaskEvent[] = [];
     live.set(task.id, events);
     session.watch(task.id, event => {
@@ -121,8 +130,8 @@ export async function harness(script: (turn: number, ids: string[], phase: numbe
     });
     return { task, events };
   };
-  const run = async (goal: string) => {
-    const started = submit(goal);
+  const run = async (goal: string, options?: Parameters<typeof session.submit>[1]) => {
+    const started = submit(goal,options);
     await until(() => Boolean(started.task.finished_at), 22_000);
     return started;
   };

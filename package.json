@@ -1,6 +1,6 @@
 {
   "name": "d4t4gent",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "license": "MIT",
   "repository": "github:Dasein2/D4t4gent-Desktop",
   "private": true,
@@ -27,19 +27,21 @@
     "test:integration": "node --import tsx --test \"tests/integration/*.test.ts\"",
     "smoke": "bash scripts/smoke-http.sh",
     "test:integration:local": "node scripts/test-integration-local.mjs",
-    "eval:experience": "tsx scripts/evaluate-answer-experience.ts",
-    "sync:vendor": "node -e \"require('node:fs').copyFileSync('node_modules/echarts/dist/echarts.min.js','web/vendor/echarts.min.js')\""
+    "demo:intelligent-ui": "npm run build:presentation && tsx docs/architecture-v2/browser-fixture.ts --intelligent --canvases",
+    "eval:experience": "tsx scripts/evaluate-answer-experience.ts"
   },
   "dependencies": {
     "@a2ui/web_core": "0.17.0",
+    "@babel/parser": "7.29.11",
     "@earendil-works/pi-coding-agent": "1.5.0",
     "@electric-sql/pglite": "^0.5.16",
     "@modelcontextprotocol/server": "2.6.0",
+    "@open-intelligent-ui/core": "0.5.0",
     "@zip.js/zip.js": "2.15.0",
-    "echarts": "6.1.0",
     "express": "5.2.1",
     "mysql2": "3.24.6",
     "node-sql-parser": "5.3.13",
+    "parse5": "8.0.1",
     "pg": "8.16.3",
     "pg-query-stream": "4.10.3",
     "saxes": "6.0.0",
@@ -48,7 +50,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@a2ui/lit": "0.17.0",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-sql": "6.10.0",
@@ -63,15 +64,19 @@
     "@types/node": "24.10.1",
     "@types/pg": "8.15.6",
     "@types/ssh2": "1.15.5",
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/web": "0.1.0-beta.13",
+    "d3": "7.9.2",
+    "echarts": "6.1.0",
     "esbuild": "0.28.2",
+    "linkedom": "0.18.13",
     "lit": "3.3.3",
-    "mermaid": "12.4.1",
+    "lucide": "1.77.0",
+    "marked": "18.2.1",
+    "quickjs-wasi": "3.6.2",
     "sql-formatter": "15.10.1",
     "tsx": "4.22.4",
     "typescript": "5.9.3",
-    "vega": "6.4.2",
-    "vega-interpreter": "2.3.2",
-    "vega-lite": "6.5.0",
-    "zod3": "npm:zod@3.25.76"
+    "yaml": "2.9.1"
   }
 }

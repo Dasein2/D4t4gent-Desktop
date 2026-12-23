@@ -1,20 +1,6 @@
 import type { ColumnMeta } from "../db/engines/base.js";
 
-/**
- * Chart artifacts: an immutable record of "what was drawn" plus the small aggregated dataset it was
- * drawn from. Everything else (PNG, SVG, CSV, dashboards, reports) is a rendering of this record,
- * which is why the record keeps the *long-format* rows instead of a finished chart option: the same
- * rows can be re-read as a bar, a line or a heatmap, and any number in a later report can be
- * addressed by a stable ref instead of being copied as text.
- */
-
-/** Bump when the stored spec shape changes; artifacts keep the version they were written with. */
-export const SPEC_VERSION = 2;
-/** Bump when the compiler output changes, so old artifacts keep rendering as they did. */
-export const COMPILER_VERSION = "chartc-3";
-/** Version of the ECharts option dialect the compiled snapshots were produced for. */
-export const ECHARTS_VERSION = "5.5.1";
-
+/** Historical snapshots are readable as evidence. Rendering options are never executed. */
 export const CHART_TYPES = ["bar", "line", "area", "heatmap", "table", "pie", "donut", "scatter", "kpi", "funnel"] as const;
 export type ChartType = typeof CHART_TYPES[number];
 
@@ -99,19 +85,6 @@ export interface ArtifactSource {
   truncated: "none" | "rows" | "bytes";
 }
 
-export interface CompiledChart {
-  compiler_version: string;
-  spec_version: number;
-  engine: "echarts";
-  engine_version: string;
-  /** `table` artifacts are rendered from the snapshot by the client, not by ECharts. */
-  renderer: "echarts" | "table";
-  option: Record<string, unknown> | null;
-  /** Series and data indexes map to exact rows in ArtifactData. Older charts may omit this. */
-  point_rows?: Array<Array<number | null>>;
-  warnings: string[];
-}
-
 export interface ChartTop {
   /** Stable address of this number inside the artifact, for reports and drill-down. */
   ref: string;
@@ -144,30 +117,9 @@ export interface Artifact {
   spec_version: number;
   spec_hash: string;
   data?: ArtifactData;
-  compiled?: CompiledChart;
-  /**
-   * The same data compiled as the other chart types that share its field roles, so the console can
-   * switch bar↔line without another round trip and without invoking the model.
-   */
-  alternates?: Array<{ type: ChartType; option: Record<string, unknown> | null }>;
   summary?: ChartSummary;
   source: ArtifactSource;
   created_at: string;
   error?: string;
   archived?: boolean;
-}
-
-export interface ChartCompileLimits {
-  maxCells: number;
-  maxRows: number;
-  maxSeries?: number;
-}
-
-export interface ChartCompileInput {
-  artifact_id: string;
-  spec: ChartSpec;
-  columns: ColumnMeta[];
-  rows: unknown[][];
-  source: ArtifactSource;
-  limits: ChartCompileLimits;
 }

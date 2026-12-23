@@ -35,7 +35,7 @@ it("switches only the owned idle session, isolates credentials, hot-adds channel
     const id = options.sessionId ?? `sess_model${++nextId}`; let closed = false;
     return { id, capabilitiesView: capabilities, engineProfile: getProfile("postgres"), scopesView: ["public"],
       expiresAt: new Date(Date.now() + 60000), touch() {},
-      snapshot: () => ({ session_id: id, database: "fixture", status: closed ? "closed" : "ready", capabilities, queries: { used: 0, limit: 60 } }),
+      snapshot: () => ({ session_id: id, database: "fixture", status: closed ? "closed" : "ready", capabilities, queries: { used: 0 } }),
       close: async () => { closed = true; }, cancel: async () => true, listResults: async () => [],
       observeOperations: (_: unknown, run: () => Promise<void>) => run(),
     } as any;

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createContext, runInContext } from "node:vm";
 import { test } from "node:test";
 import { taskActivity } from "../src/agent/task-activity.js";
+import { taskStatusLabel } from "../web/task-progress.js";
 import type { TaskRecord } from "../src/agent/runtime.js";
 import type { TaskEvent } from "../src/agent/events.js";
 
@@ -112,9 +113,10 @@ for (const status of ["succeeded", "failed", "cancelled", "incomplete"]) {
     const elements: Record<string, any> = {};
     const state = { assistantEl: host, activity: { root: fold, observe() {}, finish() { closed = true; } }, taskId: "task_live",
       trailingText: true, lastSegmentText: answer, lastTextNode: text, sessionReady: true, clarificationCards: new Map() };
-    const context = createContext({ state, document: { createElement: (tag: string) => new Element(tag) },
+    const context = createContext({ state, taskStatusLabel, document: { createElement: (tag: string) => new Element(tag) },
       $: (id: string) => elements[id] ??= { textContent: "", dataset: {}, click() {} },
-      workbench: { refreshContext: async () => {}, updateUsage() {} },
+      updateTaskIndicator() {}, clearTimeout, pendingSessionId: null,
+      workbench: { refreshContext: async () => {}, updateUsage() {}, toolEvent(type: string, _data: unknown, taskId: string) { assert.equal(type, "task_finished"); assert.equal(taskId, "task_live"); } },
       latestTurn: { finish(label: string) { jumpLabel = label; } },
       composer: { setSource(_body: Element, source: string) { copied = source; }, update() {} },
       // Terminal handling of an interactive view: a confirmed surface is fetched, a withdrawn one is cleared.
@@ -130,7 +132,7 @@ for (const status of ["succeeded", "failed", "cancelled", "incomplete"]) {
       renderArtifactInto() {},
       renderBusinessReport() {},
     });
-    const charts = await readFile(new URL("../web/charts.js", import.meta.url), "utf8");
+    const charts = await readFile(new URL("../web/answer-surface.js", import.meta.url), "utf8");
     runInContext(charts.replaceAll("export function", "function"), context);
     runInContext(script.slice(script.indexOf("function showAnswer("), script.indexOf("/** Agent-level status")), context);
     runInContext(script.slice(script.indexOf("function taskErrorNote("), script.indexOf("function isNearBottom(")), context);
@@ -298,15 +300,15 @@ test("ASK preserves long options, units and text-only replies and starts tall pr
   assert.equal(state.clarificationInput, "new");
 });
 
-test("visualization confirmations use their own prompt and never duplicate it on reconnect", async () => {
+test("ordinary clarification cards share one prompt and never duplicate it on reconnect", async () => {
   const html = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
   const host = new Element("div"), elements: Record<string, any> = {};
   const state = { taskId: "task", assistantEl: host, clarificationCards: new Map(), pendingQuestion: null };
-  const question = { id: "q", visualization: {} };
+  const question = { id: "q", options:["a","b"] };
   let created = 0, closed = 0;
   const context = createContext({ state, question, $: (id: string) => elements[id] ??= { dataset: {} },
     composer: { update() {} }, ensureAssistant() {}, closeSegment() {}, isNearBottom: () => false,
-    confirmVisualPlan(target: Element, payload: unknown, id: string) {
+    clarificationCard(target: Element, payload: unknown, id: string) {
       assert.equal(target, host); assert.equal(payload, question); assert.equal(id, "task");
       created++;
       return { finish: () => { closed++; } };
@@ -316,7 +318,7 @@ test("visualization confirmations use their own prompt and never duplicate it on
   runInContext('showClarification(question, "task"); showClarification(question, "task")', context);
   assert.equal(created, 1);
   assert.equal(state.pendingQuestion, question.id);
-  assert.equal(elements.taskActivity.textContent, "请确认可视化口径和图表");
+  assert.equal(elements.taskActivity.textContent, "选择一项继续分析");
   runInContext('handleClarificationAnswer({ question_id: "q" }, "task"); showClarification(question, "task")', context);
   assert.equal(closed, 1);
   assert.equal(created, 1);

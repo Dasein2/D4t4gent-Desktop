@@ -5,7 +5,7 @@ import { createDatabaseTools, selectTools, type ToolRuntime } from "../src/agent
 import { selectModelTools } from "../src/agent/tool-profile.js";
 import { harness, plan, queries } from "./support-phase6.js";
 
-const migrated = ["catalog_search", "catalog_overview", "result_compute", "job_get", "snapshot_list", "chart_list"];
+const migrated = ["catalog_search", "catalog_overview", "result_compute", "job_get", "snapshot_list"];
 
 it("uses one scoped, bounded discovery implementation with the original access checks and repeat hints", async () => {
   let blocked = false, checks = 0;
@@ -63,8 +63,8 @@ it("registers core tools without lean mode and restores the previous session cat
   try {
     await h.run("hello");
     const first = h.declarations[0]!;
-    assert.ok(first.names.includes("data_discover") && first.names.includes("chart_archive"));
-    assert.ok(first.names.includes("presentation_publish"));
+    assert.ok(first.names.includes("data_discover") && first.names.includes("snapshot_create"));
+    assert.ok(!first.names.includes("presentation_publish") && !first.names.includes("chart_create"));
     assert.deepEqual(first.names.slice().sort(), h.session.tools.map(t => t.name).sort());
     assert.match(first.system, /data_discover/);
     assert.doesNotMatch(first.system, new RegExp(migrated.join("|")));
@@ -78,7 +78,7 @@ it("registers core tools without lean mode and restores the previous session cat
   } finally { await h.close(); }
 });
 
-it("keeps leased edits, diagrams, SQL and plots usable without presentation or Python", async () => {
+it("keeps leased edits, diagrams and SQL usable without a plotting tool or Python", async () => {
   const h = await harness((turn, ids) => {
     if (turn === 0) return { name: "data_discover", args: { search: "sales" } };
     if (turn === 1) return { name: "data_discover", args: { mode: "overview", objects: [{ name: "sales", schema: "public" }] } };
@@ -86,13 +86,12 @@ it("keeps leased edits, diagrams, SQL and plots usable without presentation or P
     if (turn === 3) return plan;
     if (turn === 4) return queries[0]!;
     if (turn === 5) return { name: "result_transform", args: { source: { kind: "result", id: ids[0] }, sql: "SELECT sum(amount) AS total FROM data" } };
-    if (turn === 6) return { name: "chart_create", args: { result_id: ids[0], type: "bar", x: { field: "region" }, value: { field: "amount" } } };
+    if (turn === 6) return { name: "session_info", args: { tool_group: "visuals" } };
     if (turn === 7) return { name: "session_info", args: { tool_group: "management" } };
     if (turn === 8) return { name: "snapshot_create", args: { result_id: ids[0], name: "sales" } };
     if (turn === 9) return { name: "workspace_list", args: { section: "snapshots" } };
     if (turn === 10) return { name: "workspace_list", args: { section: "artifacts" } };
     const ref = ids[1] + "#row=0&col=0";
-    if (turn === 11) return { name: "analysis_review", args: { status: "supported", refs: [ref] } };
     return { content: "221.5700 " + ref };
   }, { coreTools: true, leanTools: true, presentation: false });
   try {
@@ -101,9 +100,10 @@ it("keeps leased edits, diagrams, SQL and plots usable without presentation or P
     assert.equal(task.status, "succeeded", JSON.stringify(task.error));
     assert.equal((await h.service.results.read(h.ids[1]!, 0, 1))?.rows[0]?.[0], "221.5700");
     const names = (i: number) => h.declarations[i]!.names;
-    assert.ok(!names(0).includes("chart_archive") && names(3).includes("chart_archive"));
+    assert.ok(!names(0).includes("snapshot_create") && names(3).includes("snapshot_create"));
+    assert.ok(names(7).includes("analysis_diagram"));
     assert.ok(!names(7).includes("snapshot_create") && names(8).includes("snapshot_create"));
-    for (const name of ["result_transform", "chart_create", "analysis_diagram", "analysis_review"]) assert.ok(names(4).includes(name), name);
+    for (const name of ["result_transform"]) assert.ok(names(4).includes(name), name);
     for (const declaration of h.declarations) {
       for (const name of [...migrated, "presentation_publish", "execute_code"]) assert.ok(!declaration.names.includes(name), name);
       assert.doesNotMatch(declaration.system, /presentation_publish|result_compute|catalog_search/);
@@ -117,7 +117,7 @@ it("keeps leased edits, diagrams, SQL and plots usable without presentation or P
     for (const section of ["snapshots", "artifacts"]) {
       const page = await fetch(h.base + "/v1/sessions/" + h.session.id + "/workspace?section=" + section, { headers: h.auth });
       const { entries } = await page.json() as { entries: { result_id: string }[] };
-      assert.equal(entries[0]?.result_id, h.ids[0]);
+      if (section === "artifacts") assert.equal(entries.length,0); else assert.equal(entries[0]?.result_id, h.ids[0]);
     }
     const before = h.session.db.snapshot().queries.used;
     const legacy = await fetch(h.base + "/v1/results/" + h.ids[0] + "/compute", {

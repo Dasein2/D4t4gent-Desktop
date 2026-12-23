@@ -94,11 +94,9 @@ request 'unknown artifact csv' 404 5 "$BASE/v1/artifacts/art_doesnotexist1/data.
 request 'unknown task events' 404 5 "$BASE/v1/tasks/task_nope/events"
 request 'unknown route' 404 5 "$BASE/v1/nope"
 
-status=$("$CURL_BIN" -sS --max-time 10 -o "$TMP/echarts.min.js" -w '%{http_code}' "$BASE/vendor/echarts.min.js") || fail 'vendored ECharts request failed'
-[[ "$status" == 200 ]] || fail "vendored ECharts: expected HTTP 200, got $status"
-size=$(wc -c < "$TMP/echarts.min.js" | tr -d '[:space:]')
-(( size > 500000 )) || fail "vendored ECharts unexpectedly small ($size bytes)"
-printf '%-40s HTTP %s, %s bytes\n' 'vendored ECharts' "$status" "$size"
+request 'retired chart renderer' 404 5 "$BASE/vendor/echarts.min.js"
+request 'retired chart workbench' 404 5 "$BASE/charts.js"
+request 'intelligent answer loader' 200 5 "$BASE/answer-surface.js"
 
 echo '=== server log ==='
 cat "$TMP/server.log"

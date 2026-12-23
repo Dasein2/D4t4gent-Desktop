@@ -15,7 +15,7 @@ class Element extends EventTarget {
   labels = [];
   dataset = {};
   style = { setProperty() {} };
-  classList = { remove() {}, toggle() {}, add() {} };
+  classList = { remove() {}, toggle() {}, add() {}, contains: (name: string) => this.attrs.get("class")?.split(" ").includes(name) };
   attrs = new Map<string, string>();
   children: Element[] = [];
   firstElementChild = { textContent: "" };
@@ -106,6 +106,18 @@ test("connection and newly attached fields share one dialog-local menu with keyb
   assert.equal(other.getAttribute("aria-expanded"), "false");
   assert.equal(extra.selectedIndex, 0);
   assert.equal(trigger.getAttribute("aria-activedescendant"), undefined);
+});
+
+test("source browser controls stay native and recycled grid rows need no menu scan", () => {
+  const { body, observes } = fixture();
+  const native = new Select();
+  native.setAttribute("data-db-native", "");
+  const row = new Element("DIV");
+  row.setAttribute("class", "db-grid-row db-alt");
+  body.append(native, row);
+  observes.get(body)!([{ addedNodes: [native, row] }]);
+  assert.equal(native.parent, body);
+  assert.equal(native.getAttribute("role"), undefined);
 });
 
 test("chart updates, connection resets and option rebuilds synchronize the label without firing changes", () => {

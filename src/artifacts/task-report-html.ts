@@ -16,12 +16,20 @@ const action = (index: number, title: string) => index < 0 ? "" : `<button class
 const stat = (title: string, text: string) => `<div><dt>${esc(title)}</dt><dd>${esc(text)}</dd></div>`;
 const tag = (title: string) => `<span class="tag">${esc(title)}</span>`;
 
+function queryPreview(row: NonNullable<TaskReport["outputs"]>[number]) {
+  if (row.shortened) return (row.sql ? `<pre>${esc(row.sql)}…</pre>` : "") + hint("SQL 过长，请在完整结果中查看原文。");
+  if (!row.sql) return "";
+  if (!row.formattedSql || row.formattedSql === row.sql) return `<pre>${esc(row.sql)}</pre>`;
+  return `<div class="query"><button type="button" data-sql-toggle aria-pressed="false">查看原文</button>
+    <pre>${esc(row.formattedSql)}</pre><pre hidden>${esc(row.sql)}</pre></div>`;
+}
+
 function sources(data: TaskReport, links: DiagramLink[]) {
   if (!data.outputs?.length) return "";
   const outputs = data.outputs.map(r => `<details class="record"><summary>${esc(r.title)} <small>${num(r.rows)} 行</small></summary>
     ${r.parents.length ? hint("上游结果 · " + r.parents.join("、")) : ""}
     ${hint("输出字段：" + r.fields)}${r.figures.map(f => hint("图表 · " + f)).join("")}
-    ${r.sql ? `<pre>${esc(r.sql)}</pre>` : ""}${action(links.findIndex(l => l.id === r.id), "查看完整结果")}</details>`);
+    ${queryPreview(r)}${action(links.findIndex(l => l.id === r.id), "查看完整结果")}</details>`);
   return `<section><h2>结果与查询依据</h2>${outputs.join("")}</section>`;
 }
 
@@ -160,7 +168,7 @@ function briefView(data: TaskReport) {
     .map(s => `<details class="record"${s.source === "分析计划" ? " open" : ""}><summary>${tag(s.source)} ${esc(s.title)}${s.pending ? " · 待确认" : ""}</summary>
       <dl>${s.rows.map(r => stat(r.label, r.value)).join("")}</dl></details>`).join("");
   return lead +
-    (!lead && !findings ? hint("本轮没有可摘录的文字结论。") : "") + findings + '<div id="report-figures"></div>' + facts +
+    (!lead && !findings ? hint("本轮没有可摘录的文字结论。") : "") + findings + facts +
     (context ? `<section class="basis"><h2>统计范围与依据</h2>${context}</section>` : "");
 }
 
@@ -175,6 +183,15 @@ export function reportHtml(data: TaskReport, title: string, links: DiagramLink[]
       <h1>${esc(heading)}</h1></header>${content}${notes}</main>
     <script>const date=document.querySelector("time");
     if(date.textContent) date.textContent=new Date(date.dateTime).toLocaleString('zh-CN',{dateStyle:'medium',timeStyle:'short'});
+    document.querySelectorAll('[data-sql-toggle]').forEach(function(button) {
+      button.onclick=function(){
+        const [preview,raw]=button.parentElement.querySelectorAll("pre");
+        preview.hidden=!preview.hidden;
+        raw.hidden=!preview.hidden;
+        button.setAttribute("aria-pressed",String(preview.hidden));
+        button.textContent=preview.hidden?"格式化 SQL":"查看原文";
+      }
+    });
     document.querySelectorAll('[data-mode]').forEach(function(button) {
       button.onclick=function(){document.querySelector('.timeline').dataset.filter=button.dataset.mode;
         document.querySelectorAll('[data-mode]').forEach(function(item){item.setAttribute('aria-pressed',String(item===button))})}

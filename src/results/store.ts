@@ -53,6 +53,8 @@ export interface ResultPage {
   id: string;
   columns: ColumnMeta[];
   rows: unknown[][];
+  /** Original zero-based evidence positions, only present on ordered pages. */
+  rowIndices?: number[];
   offset: number;
   rowCount: number;
   nextOffset: number | null;
@@ -250,43 +252,52 @@ export class ResultStore {
       : this.dataPath(meta.id);
   }
 
-  async read(id: string, offset: number, limit: number, cellLimit = 2_000): Promise<ResultPage | undefined> {
+  async read(id: string, offset: number, limit: number, cellLimit = 2_000, order?: Uint32Array): Promise<ResultPage | undefined> {
     const meta = await this.get(id);
     if (!meta) return undefined;
     const path = this.storedDataPath(meta);
-    if (!existsSync(path)) {
-      if (meta.lineage_v2 || meta.upload) throw new Error("Saved result data file is missing");
-      return { ...meta, rows: meta.preview, offset: 0, nextOffset: null };
-    }
-    const rows: unknown[][] = [];
     const start = Math.max(0, offset);
     const max = Math.max(1, Math.min(1_000, limit));
-    let index = 0;
-    let nextOffset: number | null = null;
-    const input = createReadStream(path);
-    const reader = createInterface({ input, crlfDelay: Infinity });
-    try {
-      for await (const line of reader) {
-        if (!line) continue;
-        if (index < start) {
-          index += 1;
-          continue;
+    const rowIndices = order && Array.from(order.subarray(start, start + max));
+    const selected = rowIndices && new Map(rowIndices.map((index, position) => [index, position]));
+    const missing = !existsSync(path);
+    if (missing) {
+      if (meta.lineage_v2 || meta.upload) throw new Error("Saved result data file is missing");
+      if (!rowIndices) return { ...meta, rows: meta.preview, offset: 0, nextOffset: null };
+      if (meta.preview.length !== meta.rowCount) throw new Error("Saved result data file is missing");
+    }
+    const rows: unknown[][] = missing ? rowIndices!.map(i => meta.preview[i]!) : [];
+    let nextOffset: number | null = order && start + max < order.length ? start + max : null;
+    if (!missing && selected?.size !== 0) {
+      const input = createReadStream(path);
+      const reader = createInterface({ input, crlfDelay: Infinity });
+      let index = 0;
+      try {
+        for await (const line of reader) {
+          if (!line) continue;
+          const original = index++;
+          if (selected) {
+            // Materialize just the requested page, preserving its order and original row numbers.
+            const position = selected.get(original);
+            if (position === undefined) continue;
+            rows[position] = JSON.parse(line);
+            selected.delete(original);
+            if (!selected.size) break;
+          } else if (original >= start) {
+            if (rows.length >= max) { nextOffset = original; break; }
+            rows.push(JSON.parse(line));
+          }
         }
-        if (rows.length >= max) {
-          nextOffset = index;
-          break;
-        }
-        rows.push(JSON.parse(line) as unknown[]);
-        index += 1;
+        if (selected?.size) throw new Error("Saved result row is missing");
+      } finally {
+        reader.close();
+        input.destroy();
       }
-      if (nextOffset === null && rows.length < max) nextOffset = null;
-    } finally {
-      reader.close();
-      input.destroy();
     }
     return {
       id,
       columns: meta.columns,
+      ...(rowIndices && { rowIndices }),
       rows: rows.map((row) => row.map((cell) => truncateCell(cell, cellLimit))),
       offset: start,
       rowCount: meta.rowCount,

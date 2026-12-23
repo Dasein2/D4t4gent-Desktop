@@ -1,4 +1,4 @@
-import { box, el, btn, icon, copy, menu, dialog, download, clamp, field } from "./desktop-controls.js";
+import { box, el, btn, icon, copy, menu, closePopup, dialog, download, clamp, field } from "./desktop-controls.js";
 
 const rowH = 29,
   headH = 45;
@@ -77,7 +77,7 @@ function fit(column, index, rows) {
   return Math.round(
     clamp(
       Math.max(
-        textWidth(column.name) + 56,
+        textWidth(column.name) + 66,
         textWidth(column.type) + 27,
         ...rows.slice(0, 30).map((row) => textWidth(row[index]) + 26),
       ),
@@ -266,6 +266,7 @@ export function mountGrid(host, result, state, actions) {
     measure();
     render();
   }
+  let openSort;
   function header(i) {
     const column = columns[i],
       isKey = primary.has(column.name);
@@ -273,10 +274,7 @@ export function mountGrid(host, result, state, actions) {
     const label = el("span", "db-col-name", column.name);
     const chip = box("db-col-label", label);
     if (isKey || column.masked) chip.prepend(icon(column.masked ? "lock" : "key"));
-    if (order >= 0) {
-      chip.append(icon(actions.sort[order].direction === "asc" ? "sortAsc" : "sortDesc"));
-      if (actions.sort.length > 1) chip.append(el("small", null, String(order + 1)));
-    }
+    const current = actions.sort?.[order];
     const type = el("small", "db-type", column.type);
     const h = box("db-heading", chip, type);
     h.setAttribute("role", "columnheader");
@@ -287,25 +285,75 @@ export function mountGrid(host, result, state, actions) {
       column.type,
       isKey ? "主键" : "",
       column.comment,
-      column.masked ? "已脱敏" : actions.order ? "单击排序，Shift + 单击按多列排序" : "",
+      column.masked ? "已脱敏" : actions.filter ? "单击按数据库排序，Shift + 单击按多列排序" : "单击排序本次查询结果",
     ]
       .filter(Boolean)
       .join(" · ");
     if (actions.order && !column.masked) {
       h.classList.add("db-sortable");
       h.tabIndex = 0;
-      h.setAttribute(
-        "aria-sort",
-        order < 0 ? "none" : actions.sort[order].direction === "asc" ? "ascending" : "descending",
+      const scope = actions.filter ? "数据库" : "查询结果";
+      const sortState = current ? (actions.pageOnly ? "当前页" : scope) + (current.direction === "asc" ? "升序" : "降序") : "";
+      h.setAttribute("aria-sort", !current ? "none" : current.direction === "asc" ? "ascending" : "descending");
+      const trigger = btn(
+        !current ? "sortBoth" : current.direction === "asc" ? "sortAsc" : "sortDesc",
+        "",
+        (e) => {
+          e.stopPropagation();
+          if (openSort === trigger) return closePopup();
+          const option = (pageOnly, direction) => {
+            const asc = direction === "asc";
+            const active = current?.direction === direction && actions.pageOnly === pageOnly;
+            return [
+              pageOnly ? (asc ? "sortAsc" : "sortDesc") : actions.filter ? "database" : "table",
+              (pageOnly ? "当前页" : scope) + (asc ? "升序排序" : "降序排序"),
+              () => actions.order(i, { direction, pageOnly, keyboard: true }),
+              active ? "已选" : "",
+            ];
+          };
+          const body = menu(trigger, [
+            option(false, "asc"),
+            option(false, "desc"),
+            option(true, "asc"),
+            option(true, "desc"),
+            [
+              "close",
+              actions.pageOnly ? "清除当前页排序" : "清除排序",
+              actions.sort.length
+                ? () => actions.order(i, { direction: "clear", pageOnly: actions.pageOnly, keyboard: true })
+                : null,
+            ],
+          ]);
+          openSort = trigger;
+          trigger.setAttribute("aria-expanded", "true");
+          body.classList.add("db-sort-options");
+          body.addEventListener("focusout", (event) => {
+            const target = event.relatedTarget;
+            if (target && target !== trigger && !body.contains(target)) closePopup();
+          });
+          body.addEventListener("dispose", () => {
+            openSort = null;
+            trigger.setAttribute("aria-expanded", "false");
+          }, { once: true });
+        },
+        column.name + " 排序选项" + (sortState ? " · " + sortState : ""),
+        "db-sort-menu",
       );
+      trigger.setAttribute("aria-expanded", "false");
+      if (current && actions.sort.length > 1) trigger.append(el("small", null, String(order + 1)));
+      h.append(trigger);
       h.onclick = (e) => {
-        if (!e.target.closest(".db-resize")) actions.order(i, e.shiftKey);
+        if (!e.target.closest(".db-resize")) actions.order(i, { multi: e.shiftKey });
       };
       h.onkeydown = (e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.target !== h) return;
+        if (e.key === "ArrowDown" && e.altKey) {
+          e.preventDefault();
+          trigger.click();
+        } else if (e.key === "Enter" || e.key === " ") {
           e.stopPropagation();
           e.preventDefault();
-          actions.order(i, e.shiftKey, true);
+          actions.order(i, { multi: e.shiftKey, keyboard: true });
         }
       };
     }
@@ -408,6 +456,8 @@ export function mountGrid(host, result, state, actions) {
     highlight();
   }
   function schedule() {
+    // A virtualized header may be recycled while its menu is still open.
+    if (openSort) closePopup();
     if (!frame)
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -507,6 +557,7 @@ export function mountGrid(host, result, state, actions) {
         ["query", "复制为 JSON", () => copy(selectedJson())],
       ]),
     destroy() {
+      if (openSort) closePopup();
       state.top = grid.scrollTop;
       state.left = grid.scrollLeft;
       observer.disconnect();

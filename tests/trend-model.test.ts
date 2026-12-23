@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { seriesPlan } from "../src/presentation/decision.js";
+import { calendarSeries } from "../web/presentation/live/series.js";
 import { amount, isoCalendar, percent, trendModel } from "../src/presentation/trend-model.js";
 
 const fields = ["day", "total", "east", "west"];
@@ -56,17 +56,13 @@ it("supports explicit range-only analysis without guessing breakdowns or missing
   assert.throws(() => trendModel({ fields: fields.slice(0, 2), groups: [], rows: [...r, ...r] }));
 });
 
-it("applies the same conservative calendar and rank rules to ordinary charts and grouped views", () => {
-  const days = rows.map(row => row[0]!);
-  assert.equal(seriesPlan(days).kind, "line");
-  assert.equal(seriesPlan(["2026-01-01", "2026-01-08", "2026-01-15"]).kind, "line");
-  assert.equal(seriesPlan(["2026-01-01", "2026-01-02", "2026-01-04"]).kind, "bar");
-  assert.equal(seriesPlan(["2026-02-30", "2026-03-03"]).kind, "bar");
-  assert.equal(seriesPlan(days.slice().reverse()).kind, "bar");
-  assert.equal(seriesPlan([...days, ...days]).kind, "bar");
-  assert.equal(seriesPlan([...days, ...days], { multiSeries: true }).kind, "line");
-  assert.equal(seriesPlan(days, { sortedByValue: true }).kind, "bar");
-  assert.equal(seriesPlan(days, { explicitOrder: true }).kind, "bar");
-  assert.equal(seriesPlan(["US", "GB"]).kind, "bar");
-  assert.equal(seriesPlan(["2024-02-29", "2024-02-29"]).kind, "bar");
+it("matches calendar evidence without choosing geometry or mutating the model series", () => {
+  const labels=["2026-01-01","2026-01-02","2026-01-04"], values=["10.000","0.20","1.00"];
+  const binding={fields:["date","sales"],rows:labels.map((day,i)=>[day,values[i]])};
+  const props={labels, values, type:"bar"};
+  assert.ok(calendarSeries(props,binding));
+  assert.equal(props.type,"bar");
+  assert.equal(calendarSeries({...props,values:["10.00000001","0.20","1.00"]},binding),undefined);
+  assert.equal(calendarSeries({...props,labels:labels.toReversed()},binding),undefined);
+  assert.equal(calendarSeries({...props,labels:["2026-02-30",...labels.slice(1)]},binding),undefined);
 });

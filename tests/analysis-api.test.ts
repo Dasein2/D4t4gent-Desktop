@@ -1,3 +1,4 @@
+import { archivedEvidence } from "./archived-evidence.js";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { join } from "node:path";
@@ -30,7 +31,7 @@ it("retention purges only old non-live evidence and skips invalid timestamps", a
     writer.setColumns([{ name: "n", type: "int" }]);
     await writer.append([1]);
     const meta = await writer.finish("none", 1);
-    const { artifact } = await artifacts.createChart({
+    const { artifact } = await archivedEvidence(artifacts, results, {
       sessionId: meta.sessionId,
       spec: { result_id: meta.id, type: "table" },
     });
@@ -129,7 +130,7 @@ it(
       ]);
       for (let i = 0; i < 205; i++) await w.append([String(i), "1.20"]);
       const m = await w.finish("none", 1);
-      const { artifact } = await artifacts.createChart({
+      const { artifact } = await archivedEvidence(artifacts, results, {
         sessionId: m.sessionId,
         spec: { result_id: m.id, type: "table", title: "证据" },
       });
@@ -153,6 +154,14 @@ it(
       assert.equal(page.columns.length, 1);
       assert.equal(page.nextOffset, null);
       assert.equal(page.sessionId, m.sessionId);
+      const listing = `/v1/sessions/${m.sessionId}/results`;
+      const compact = await (await request(listing + "?summary=true")).json();
+      const item = compact.results.find((row: {id: string}) => row.id === m.id);
+      assert.equal(item.rowCount, m.rowCount);
+      assert.equal("preview" in item || "sql" in item, false);
+      assert.equal((await request(listing + "?summary=true", "bob")).status, 404);
+      const complete = await (await request(listing)).json();
+      assert.equal(complete.results.find((row: {id: string}) => row.id === m.id).sql, m.sql);
       assert.equal((await request(`/v1/results/${m.id}?columns=missing`)).status, 400);
       assert.equal((await request(`/v1/results/${m.id}/summary`)).status, 200);
       const transformed = await request(`/v1/results/${m.id}/transform`, "alice", "POST", {
@@ -202,14 +211,17 @@ it(
       assert.deepEqual(await service.listArtifacts(m.sessionId, "alice"), []);
       assert.equal(
         (await request(`/v1/artifacts/${artifact.id}/export-action`, "alice", "POST", { format: "svg" })).status,
-        200,
+        404,
       );
-      assert.match(await readFile(join(config.dataDir, "audit", "exports.ndjson"), "utf8"), /"format":"svg"/);
+      assert.equal((await request(`/v1/artifacts/${artifact.id}/data.csv`)).status,200);
+      const audit=await readFile(join(config.dataDir,"audit","exports.ndjson"),"utf8");
+      assert.match(audit,/"format":"csv"/);
+      assert.doesNotMatch(audit,/"format":"svg"/);
       assert.equal(
         (await request(`/v1/sessions/${m.sessionId}/snapshots/${snapshot.id}`, "alice", "DELETE")).status,
         204,
       );
-      for (const path of ["/explore.js", "/charts.js", "/workbench.js", "/workbench.css"])
+      for (const path of ["/explore.js", "/answer-surface.js", "/workbench.js", "/workbench.css"])
         assert.equal((await request(path)).status, 200);
       await service.deleteSession(m.sessionId, "alice");
       assert.deepEqual(await results.listBySession(m.sessionId), []);

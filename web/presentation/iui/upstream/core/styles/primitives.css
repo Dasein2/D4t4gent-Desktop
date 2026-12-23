@@ -1,0 +1,409 @@
+/* Layout and text primitives: box, row, grid, card, text, badge, list… */
+@layer iui {
+  .iui-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--iui-space-sm);
+    min-width: 0;
+  }
+
+  .iui-box[data-direction="row"] {
+    flex-direction: row;
+  }
+
+  .iui-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--iui-space-sm);
+    min-width: 0;
+  }
+
+  .iui-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    gap: var(--iui-space-md);
+    min-width: 0;
+  }
+
+  .iui-grid > :where(*) {
+    min-width: 0;
+  }
+
+  .iui-grid-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--iui-space-sm);
+    min-width: 0;
+  }
+
+  /* A lone card in a cell fills it, so neighbours in a row end level. */
+  .iui-grid-item > .iui-card:only-child {
+    flex: 1;
+  }
+
+  /* A fixed column count folds when the surface gets narrow. */
+  @container iui (width < 640px) {
+    .iui-grid:is(
+        [data-columns="3"],
+        [data-columns="4"],
+        [data-columns="5"],
+        [data-columns="6"],
+        [data-columns="7"],
+        [data-columns="8"],
+        [data-columns="9"],
+        [data-columns="10"],
+        [data-columns="11"],
+        [data-columns="12"]
+      ) {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+
+    .iui-grid[data-columns]:not([data-columns="2"]) > .iui-grid-item[data-span] {
+      grid-column: 1 / -1 !important;
+    }
+  }
+
+  @container iui (width < 420px) {
+    .iui-grid[data-columns] {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    .iui-grid[data-columns] > .iui-grid-item[data-span] {
+      grid-column: 1 / -1 !important;
+    }
+  }
+
+  .iui-card {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--iui-space-unit) * 3);
+    min-width: 0;
+    padding: var(--iui-c-card-padding, var(--iui-space-md));
+    border: 1px solid var(--iui-c-card-border-color, var(--iui-color-border));
+    border-radius: var(--iui-c-card-radius, var(--iui-radius-lg));
+    background: var(--iui-c-card-background, var(--iui-color-surface));
+    box-shadow: var(--iui-c-card-shadow, none);
+    color: var(--iui-c-card-color, inherit);
+  }
+
+  .iui-card[data-variant="soft"],
+  .iui-card[data-variant="muted"] {
+    border-color: transparent;
+    background: var(--iui-color-muted);
+  }
+
+  .iui-card[data-variant="outline"] {
+    background: transparent;
+  }
+
+  .iui-card[data-variant="ghost"] {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .iui-card[data-variant="elevated"] {
+    border-color: color-mix(in oklab, var(--iui-color-border) 60%, transparent);
+    box-shadow: var(--iui-shadow-md);
+    transition:
+      box-shadow var(--iui-motion-state-change-duration) var(--iui-motion-state-change-easing),
+      border-color var(--iui-motion-state-change-duration) var(--iui-motion-state-change-easing);
+  }
+
+  .iui-card[data-interactive] {
+    cursor: pointer;
+    transition:
+      border-color var(--iui-motion-state-change-duration) var(--iui-motion-state-change-easing),
+      background var(--iui-motion-state-change-duration) var(--iui-motion-state-change-easing),
+      box-shadow var(--iui-motion-state-change-duration) var(--iui-motion-state-change-easing),
+      translate var(--iui-motion-state-change-duration) var(--iui-motion-state-change-easing),
+      scale var(--iui-motion-state-change-duration) var(--iui-motion-state-change-easing);
+  }
+
+  .iui-card[data-interactive]:hover {
+    border-color: color-mix(in oklab, var(--iui-color-foreground) 28%, var(--iui-color-border));
+    box-shadow: var(--iui-shadow-md);
+    translate: 0 -1px;
+  }
+
+  .iui-card[data-interactive]:active {
+    translate: 0 0;
+    scale: 0.995;
+    box-shadow: var(--iui-shadow-sm);
+  }
+
+  /* Text */
+  .iui-text {
+    min-width: 0;
+  }
+
+  .iui-text[data-size="xs"],
+  .iui-title[data-size="xs"] {
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+
+  .iui-text[data-size="sm"],
+  .iui-title[data-size="sm"] {
+    font-size: var(--iui-font-small-size, 0.8125rem);
+    line-height: var(--iui-font-small-line, 1.5);
+  }
+
+  .iui-text[data-size="md"],
+  .iui-title[data-size="md"] {
+    font-size: var(--iui-font-body-size, 0.9375rem);
+  }
+
+  .iui-text[data-size="lg"],
+  .iui-title[data-size="lg"] {
+    font-size: 1.0625rem;
+    line-height: 1.5;
+  }
+
+  .iui-text[data-size="xl"],
+  .iui-title[data-size="xl"] {
+    font-size: 1.3125rem;
+    line-height: 1.35;
+    letter-spacing: -0.012em;
+  }
+
+  .iui-text[data-size="2xl"],
+  .iui-title[data-size="2xl"] {
+    font-size: 1.75rem;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  .iui-text[data-size="3xl"],
+  .iui-title[data-size="3xl"] {
+    font-size: 2.25rem;
+    line-height: 1.12;
+    letter-spacing: -0.025em;
+  }
+
+  .iui-text[data-size="4xl"],
+  .iui-title[data-size="4xl"] {
+    font-size: var(--iui-font-display-size, 3rem);
+    line-height: var(--iui-font-display-line, 1.05);
+    letter-spacing: var(--iui-font-display-tracking, -0.03em);
+  }
+
+  :is(.iui-text, .iui-title, .iui-link)[data-mono] {
+    font-family: var(--iui-font-code-family, var(--iui-mono));
+    font-variant-numeric: tabular-nums;
+  }
+
+  :is(.iui-text, .iui-title, .iui-link)[data-truncate] {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :is(.iui-text, .iui-title, .iui-link)[data-clamp] {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+  }
+
+  /* Badge */
+  .iui-badge {
+    --iui-tone: var(--iui-color-muted-foreground);
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    align-self: center;
+    gap: 0.3em;
+    width: fit-content;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: var(--iui-c-badge-radius, var(--iui-radius-full));
+    background: color-mix(in oklab, var(--iui-tone) 14%, transparent);
+    color: color-mix(in oklab, var(--iui-tone) 82%, var(--iui-color-foreground));
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  .iui-badge[data-variant="solid"] {
+    background: var(--iui-tone);
+    color: var(--iui-color-background);
+  }
+
+  .iui-badge[data-variant="outline"] {
+    border-color: color-mix(in oklab, var(--iui-tone) 45%, transparent);
+    background: transparent;
+  }
+
+  .iui-badge[data-variant="dot"] {
+    padding-inline: 0;
+    background: transparent;
+    color: inherit;
+  }
+
+  .iui-badge[data-variant="dot"]::before {
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-inline-end: 0.15em;
+    border-radius: 50%;
+    background: var(--iui-tone);
+    content: "";
+  }
+
+  .iui-badge[data-size="sm"] {
+    padding: 0 0.375rem;
+    font-size: 0.6875rem;
+  }
+
+  .iui-badge[data-size="lg"] {
+    padding: 0.25rem 0.625rem;
+    font-size: 0.8125rem;
+  }
+
+  /* Icon, divider, spacer, image, link */
+  .iui-icon {
+    display: inline-block;
+    flex: none;
+    vertical-align: -0.15em;
+  }
+
+  .iui-divider {
+    flex: none;
+    align-self: stretch;
+    height: 1px;
+    background: var(--iui-color-border);
+  }
+
+  .iui-divider[aria-orientation="vertical"] {
+    width: 1px;
+    height: auto;
+    min-height: 1em;
+  }
+
+  .iui-image {
+    display: block;
+    max-width: 100%;
+    border-radius: var(--iui-radius-md);
+    object-fit: cover;
+  }
+
+  .iui-image[data-missing] {
+    min-height: 4rem;
+    background:
+      repeating-linear-gradient(
+        135deg,
+        transparent 0 8px,
+        color-mix(in oklab, var(--iui-color-foreground) 4%, transparent) 8px 16px
+      ),
+      var(--iui-color-muted);
+  }
+
+  .iui-link {
+    display: inline;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--iui-color-accent);
+    font: inherit;
+    text-align: inherit;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 0.18em;
+    cursor: pointer;
+    transition: text-decoration-color var(--iui-motion-state-change-duration)
+      var(--iui-motion-state-change-easing);
+  }
+
+  .iui-link:hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* List */
+  .iui-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--iui-space-sm);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: iui-list;
+  }
+
+  .iui-list-item {
+    display: flex;
+    gap: calc(var(--iui-space-unit) * 2.5);
+    min-width: 0;
+    counter-increment: iui-list;
+  }
+
+  .iui-list-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
+  .iui-list-marker {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    justify-content: center;
+    width: 1.5rem;
+    min-height: 1.5rem;
+    padding-block-start: 0.25rem;
+    color: var(--iui-color-muted-foreground);
+  }
+
+  .iui-list[data-marker="none"] > .iui-list-item > .iui-list-marker:empty {
+    display: none;
+  }
+
+  .iui-list[data-marker="bullet"] > .iui-list-item > .iui-list-marker:empty::before {
+    width: 0.375rem;
+    height: 0.375rem;
+    margin-block-start: 0.4rem;
+    border-radius: 50%;
+    background: currentColor;
+    content: "";
+  }
+
+  .iui-list[data-marker="number"] > .iui-list-item > .iui-list-marker:empty,
+  .iui-list[data-marker="check"] > .iui-list-item > .iui-list-marker:empty {
+    padding-block-start: 0;
+  }
+
+  .iui-list[data-marker="number"] > .iui-list-item > .iui-list-marker:empty::before,
+  .iui-list[data-marker="check"] > .iui-list-item > .iui-list-marker:empty::before {
+    display: grid;
+    width: 1.5rem;
+    height: 1.5rem;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--iui-color-muted);
+    color: var(--iui-color-foreground);
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    content: counter(iui-list);
+  }
+
+  .iui-list[data-marker="check"] > .iui-list-item > .iui-list-marker:empty::before {
+    background: color-mix(in oklab, var(--iui-color-success) 16%, transparent);
+    color: var(--iui-color-success);
+    content: "✓";
+  }
+
+  .iui-list[data-connector] > .iui-list-item:not(:last-child) > .iui-list-marker::after {
+    position: absolute;
+    inset-block: 1.75rem calc(var(--iui-space-sm) * -1 + 0.25rem);
+    inset-inline-start: calc(50% - 0.5px);
+    width: 1px;
+    background: var(--iui-color-border);
+    content: "";
+  }
+}

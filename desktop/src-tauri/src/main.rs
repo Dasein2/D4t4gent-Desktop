@@ -126,6 +126,15 @@ fn command(app: &AppHandle, action: &str) {
         }
         "restore" => restore(app),
         "locations" => setup::open(app),
+        "open-exports" => {
+            // The webview can request only the current export folder, never a path or URL.
+            let dir = app.state::<locations::Storage>().exports.clone();
+            let _ = app.run_on_main_thread(move || {
+                if !setup::open_exports(&dir) {
+                    setup::warn("无法打开导出目录，请在「存储位置」中检查目录是否可用。");
+                }
+            });
+        }
         "quit" => quit(app, false),
         "retry" => quit(app, true),
         _ => {}

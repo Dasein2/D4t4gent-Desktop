@@ -71,7 +71,7 @@ const skills: Record<string, string> = {
 };
 const issues: Record<string, string> = {
   QUERY_TIMEOUT: "源库查询超时", QUERY_CANCELLED: "查询已取消", QUERY_COST_EXCEEDED: "预估查询成本超限",
-  QUERY_BUDGET_EXCEEDED: "查询次数已用完", QUERY_INCOMPLETE: "未取得查询结果",
+  QUERY_INCOMPLETE: "未取得查询结果",
   SQL_FIELD_ERROR: "查询字段不匹配", SQL_DIALECT_ERROR: "查询语法不适用于当前数据库",
   SQL_SCOPE_VIOLATION: "查询超出授权范围", SOURCE_WRITE_FORBIDDEN: "只读规则拦截了写入",
   ANALYSIS_SCOPE_REQUIRED: "统计口径尚未确认", ANALYSIS_REVIEW_REQUIRED: "证据未通过核对",
@@ -83,10 +83,15 @@ const issues: Record<string, string> = {
   INVALID_INPUT: "参数未通过校验", FORBIDDEN: "当前账号无权访问", ASSET_ACCESS_REVOKED: "共享权限已撤销",
   ASSET_CHANGED: "共享配置已更新", SESSION_UNAVAILABLE: "数据库连接已失效", CONNECTION_FAILED: "无法连接数据源",
   CLARIFICATION_EXPIRED: "等待确认超时", SERVICE_RESTARTED: "服务重启中断了任务", TASK_TIMEOUT: "任务超时",
-  TASK_BUDGET_EXCEEDED: "任务预算已用完", TASK_CANCELLED: "任务已取消", TURN_BUDGET_EXCEEDED: "分析轮次已用完",
+  CLARIFICATION_LIMIT_REACHED: "追问次数已用完", TASK_CANCELLED: "任务已取消",
   INTERNAL_ERROR: "执行遇到内部错误",
 };
 const notices: Record<string, string> = {
+  VIEW_REVIEW_REUSED: "已重新核对上轮数据与权限",
+  VIEW_REPAIR: "正在修复图表程序，保留原结论和依据",
+  VIEW_REPAIR_REJECTED: "图表修复未通过检查，保留原结论和依据",
+  INTERACTIVE_FALLBACK: "未生成可用视图，已保留可用的正文和依据",
+  TABLE_FALLBACK: "已用可用的查询结果恢复表格",
   CITATION_REPAIR: "发现引用不匹配，请求模型补全引用", CITATION_REPAIR_REJECTED: "补引未通过核对，保留原回答",
   CLARIFICATION_PENDING: "等待用户确认，未执行插入指令", STEERED: "收到用户补充指令",
 };

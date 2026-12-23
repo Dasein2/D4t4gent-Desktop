@@ -1,3 +1,5 @@
-# Comparison and uncertainty design
+# Comparison
 
-Use sorted bars for categorical comparison and aligned periods for trends. Use an interval chart for uncertainty and disclose whether bands are confidence or prediction intervals. Keep shared axes in the same unit. Use a second axis only for distinct units; identify each series. Put the table next to the plot for exact values. Avoid an implied ranking of missing values. Prefer the same saved data for visual revisions and keep headline evidence independent of temporary filters.
+Use consistent scales for comparable quantities. Identify units and explain intervals. For daily click trends by character, use a single row per date and character and a separate series per character. For many characters use a heatmap to keep the dates aligned and labels legible. Missing values have no rank.
+
+Reuse the authorized projection in a d4-iui block. Preserve source row identities and keep headline evidence independent of viewer choices. Use an empty Chart tag for each requested chart and DataTable for exact values. State any changes to scope, grouping or filters.

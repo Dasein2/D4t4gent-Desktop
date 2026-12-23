@@ -6,11 +6,12 @@ import type { Request, RequestHandler, Response } from "express";
 import express from "express";
 import { ConnectionConfig, sameConnectionTarget, type SshHopConfig } from "../db/types.js";
 import { CATALOG_TABLE_KINDS } from "../db/engines/base.js";
+import { analysisOptions } from "../analysis/options.js";
 import { ENGINE_IDS, describeEngine, getProfile } from "../db/engines/profiles.js";
 import { AppError, isAppError } from "../errors.js";
 import { AnalysisService, callerKey } from "../agent/service.js";
 import type { TaskStatus } from "../agent/runtime.js";
-import { SaveProfileRequest } from "../db/profiles-store.js";
+import { ProfileMetadata, SaveProfileRequest } from "../db/profiles-store.js";
 import { ModelPatch } from "../agent/model-settings.js";
 import { THINKING_LEVELS } from "../config.js";
 import { ChannelSelection } from "../agent/channels.js";
@@ -18,10 +19,9 @@ import { TaskContextInput } from "../agent/task-context.js";
 import { prepareAttachments } from "../agent/task-attachments.js";
 import { toolCatalog } from "../agent/tools.js";
 import { ClarificationAnswer } from "../agent/clarification.js";
-import { visualizable } from "../agent/visual-plan.js";
 import { z } from "zod";
 import { ResultOperation } from "../analysis/operations.js";
-import { resultTrendEligible, WorkspaceQuery } from "../analysis/workspace.js";
+import { WorkspaceQuery } from "../analysis/workspace.js";
 import { BusinessContextDraft, BusinessContextIds, BusinessContextImport } from "../business-context/types.js";
 import { contextSummary } from "../business-context/store.js";
 import { GlossaryDraft, GlossaryMatchRequest } from "../glossary/types.js";
@@ -152,7 +152,8 @@ export async function createHttpApp(service: AnalysisService, options: {
       features: {
         workspace: Boolean(config.analysisWorkspace),
         skills: Boolean(config.analysisSkills),
-        presentation: Boolean(config.presentation),
+        presentation: Boolean(config.intelligentUI && config.presentation && config.analysisWorkspace),
+        ...(config.intelligentUI && config.presentation && config.analysisWorkspace && { intelligent_ui: true }),
         ui_events: Boolean(config.uiEvents),
         ...(service.canvasesEnabled && { canvases: true }),
         python_sandbox: service.sandboxStatus,
@@ -311,8 +312,8 @@ export async function createHttpApp(service: AnalysisService, options: {
     const owner = ownerOf(req);
     const sessionId = z.string().regex(/^sess_[a-z0-9]+$/).optional().parse(req.body?.session_id);
     if (sessionId) service.history.getSession(sessionId, owner);
-    const body = SaveProfileRequest.parse({ connection: requestConnection(req), rememberSecret: req.body?.rememberSecret, group: req.body?.group });
-    const profile = service.profiles.save(owner, req.params.name, body.connection, body.rememberSecret, body.group);
+    const body = SaveProfileRequest.parse({ ...req.body, connection: requestConnection(req) });
+    const profile = service.profiles.save(owner, req.params.name, body.connection, body.rememberSecret, body.group, body.edit);
     if (sessionId) service.bindProfile(sessionId, owner, body.connection, profile.id);
     res.json({ profile });
   });
@@ -320,13 +321,13 @@ export async function createHttpApp(service: AnalysisService, options: {
     const { from, to } = z.object({ from: z.string().trim().max(60), to: z.string().trim().min(1).max(60) }).parse(req.body);
     res.json({ updated: service.profiles.renameGroup(ownerOf(req), from, to) });
   });
-  // Dragging an asset between folders only moves the label; credentials stay encrypted as they are.
+  // Group and name changes do not require opening a database connection or resubmitting credentials.
   app.patch("/v1/connections/profiles/:name", (req, res) => {
-    const { group } = z.object({ group: z.string().trim().max(60).optional() }).parse(req.body ?? {});
-    res.json({ profile: service.profiles.setGroup(ownerOf(req), req.params.name, group || undefined) });
+    const changes = ProfileMetadata.parse(req.body ?? {});
+    res.json({ profile: service.profiles.updateMetadata(ownerOf(req), req.params.name, changes) });
   });
   app.delete("/v1/connections/profiles/:name", (req, res) => {
-    service.profiles.remove(ownerOf(req), req.params.name);
+    service.profiles.remove(ownerOf(req), req.params.name, z.string().min(1).optional().parse(req.query.id));
     res.status(204).end();
   });
 
@@ -428,16 +429,12 @@ export async function createHttpApp(service: AnalysisService, options: {
       tool_names: tools.map((tool) => tool.name),
       analysis: { ...config.analysis, masking: undefined, masking_rules: config.analysis?.masking?.length ?? 0 },
       budgets: {
-        max_turns: config.budgets.maxTurns,
-        max_queries: config.budgets.maxQueries,
         task_timeout_ms: config.budgets.taskTimeoutMs,
         query_timeout_ms: config.budgets.queryTimeoutMs,
         max_query_timeout_ms: config.budgets.maxQueryTimeoutMs ?? 600_000,
         preview_rows: config.budgets.previewRows,
         cell_chars: config.budgets.cellChars,
         max_datasets: config.budgets.maxDatasets,
-        max_chart_rows: config.budgets.maxChartRows,
-        max_chart_cells: config.budgets.maxChartCells,
         max_artifacts_per_task: config.budgets.maxArtifactsPerTask,
       },
       limits: {
@@ -559,7 +556,9 @@ export async function createHttpApp(service: AnalysisService, options: {
 
   app.get("/v1/sessions/:id/results", async (req, res) => {
     const results = await service.listResults(req.params.id, ownerOf(req));
-    res.json({ results: config.presentation ? results.map(m => ({ ...m, visualizable: visualizable(m) })) : results });
+    // The evidence rail only needs the index. Fetch rows and SQL on opening a result.
+    res.json({ results: req.query.summary === "true"
+      ? results.map(({ sql, preview, ...meta }) => meta) : results });
   });
   app.get("/v1/sessions/:id/workspace/files/:file", async (req, res) => {
     const { file, body } = await service.calculationFile(req.params.id, req.params.file, ownerOf(req), req.ip);
@@ -602,18 +601,7 @@ export async function createHttpApp(service: AnalysisService, options: {
     if (!goal || goal.length > 20_000) {
       throw new AppError("INVALID_INPUT", "goal must be a non-empty string under 20000 characters");
     }
-    const maxTurns = req.body?.max_turns === undefined
-      ? undefined
-      : intParam(req.body.max_turns, config.budgets.maxTurns, 1, config.budgets.maxTurns, "max_turns");
     const context = TaskContextInput.optional().parse(req.body?.context);
-    const selectedResult = context?.visualization?.result_id;
-    if (selectedResult) {
-      const parent = context.reply_to && session.getTask(context.reply_to);
-      const result = parent && parent.results.includes(selectedResult) && await service.results.get(selectedResult);
-      session.db.assertAssetAccess?.();
-      if (!result || result.sessionId !== session.id || result.id !== selectedResult || !visualizable(result))
-        throw new AppError("INVALID_INPUT", "该结果不可用于可视化，请选择包含可比较数值的完整结果。");
-    }
     if (!assertUploadTarget && req.body?.attachments !== undefined)
       throw new AppError("INVALID_INPUT", "请通过附件任务接口提交文件。");
     if (assertUploadTarget && context?.recovery)
@@ -630,16 +618,20 @@ export async function createHttpApp(service: AnalysisService, options: {
           throw new AppError("INVALID_INPUT", "所选数据表已不可用，请重新选择");
       }
     }
+    if (context?.canvas_id && (!context.view_revision || !context.reply_to || context.recovery || context.visualization))
+      throw new AppError("INVALID_INPUT","请选择需要追问的画布版本。");
     if (context?.view_revision !== undefined) {
       if (!context.reply_to || context.recovery) throw new AppError("INVALID_INPUT", "请从已发布的分析视图发起追问。");
       session.getTask(context.reply_to);
       // Recheck the original bindings under this account before carrying any filter into a prompt.
-      await service.readPresentation(context.reply_to, ownerOf(req));
+      if (!context.canvas_id) await service.readPresentation(context.reply_to, ownerOf(req));
     }
     const uploads = assertUploadTarget
       ? await prepareAttachments(req.body?.attachments, session.imageInput, config, session.id) : undefined;
     assertUploadTarget?.();
-    const task = session.submit(goal, { maxTurns, context, uploads });
+    const canvas = context?.canvas_id
+      ? await service.canvases.reference(session.id,ownerOf(req),context.canvas_id,context.view_revision!,context.reply_to!) : undefined;
+    const task = session.submit(goal, { context, uploads, ...(canvas && {canvas}) });
     // Subscribe once per submission, independently of WebView visibility and SSE replays.
     const notify = options.onTaskFinished;
     if (options.desktop && notify) {
@@ -795,23 +787,25 @@ export async function createHttpApp(service: AnalysisService, options: {
     res.json(await service.resultEvidence(ref, ownerOf(req)));
   });
   app.get("/v1/results/:id/summary", async (req, res) => res.json(await service.resultSummary(req.params.id, ownerOf(req))));
-
   app.get("/v1/results/:id", async (req, res) => {
     const offset = intParam(req.query.offset, 0, 0, 10_000_000, "offset");
     const limit = intParam(req.query.limit, 50, 1, 1_000, "limit");
     const owner = ownerOf(req);
-    const page = await service.readResult(req.params.id, owner, offset, limit);
+    const { sortIndex, direction } = req.query;
+    let sort;
+    if (sortIndex !== undefined || direction !== undefined) {
+      if (typeof sortIndex !== "string" || !/^\d{1,9}$/.test(sortIndex) || (direction !== "asc" && direction !== "desc"))
+        throw new AppError("INVALID_INPUT", "请选择有效的排序列和方向。");
+      sort = { index: Number(sortIndex), direction } as const;
+    }
+    const page = await service.readResult(req.params.id, owner, offset, limit, sort);
     if (typeof req.query.columns === "string") {
       const names = req.query.columns.split(","); if (names.length > 100) throw new AppError("INVALID_INPUT", "At most 100 projected columns");
       const indexes = names.map(name => { const found = page.columns.map((c,i) => c.name === name ? i : -1).filter(i => i >= 0); if (found.length !== 1) throw new AppError("INVALID_INPUT", `Column ${name} is missing or ambiguous`); return found[0]!; });
       page.columns = indexes.map(i => page.columns[i]!); page.rows = page.rows.map(r => indexes.map(i => r[i]));
     }
     const meta = await service.results.get(req.params.id);
-    const trend_eligible = !!meta && meta.id === req.params.id && page.id === meta.id && page.rowCount === meta.rowCount
-      && page.createdAt === meta.createdAt && page.truncated === "none" && !page.synthetic
-      && (page.offset !== 0 || page.nextOffset !== null || page.rows.length === page.rowCount)
-      && await resultTrendEligible(service, owner, meta);
-    res.json({ ...page, trend_eligible, sessionId: meta?.sessionId, label: meta?.label, durationMs: meta?.durationMs, bytes: meta?.bytes, timezone: meta?.timezone, warnings: meta?.warnings, lineage: meta?.lineage, lineage_v2: meta?.lineage_v2, privacy: meta?.privacy });
+    res.json({ ...page, sortLimit: service.sortLimit, sessionId: meta?.sessionId, label: meta?.label, durationMs: meta?.durationMs, bytes: meta?.bytes, timezone: meta?.timezone, warnings: meta?.warnings, lineage: meta?.lineage, lineage_v2: meta?.lineage_v2, privacy: meta?.privacy });
   });
 
   // Streaming keeps a large export to one pass over the file instead of paging from the start.
@@ -868,12 +862,12 @@ export async function createHttpApp(service: AnalysisService, options: {
     const p = z.object({ archived: z.boolean() }).parse(req.body);
     await service.archiveArtifact(req.params.id, ownerOf(req), p.archived); res.json({ ok: true });
   });
-  app.post("/v1/artifacts/:id/export-action", async (req, res) => {
-    const p = z.object({ format: z.enum(["png", "svg"]) }).parse(req.body);
-    await service.auditFigure(req.params.id, ownerOf(req), p.format, req.ip); res.json({ ok: true });
-  });
   app.get("/v1/artifacts/:id", async (req, res) => {
-    res.json({ artifact: await service.getArtifact(req.params.id, ownerOf(req)) });
+    const archived = await service.getArtifact(req.params.id, ownerOf(req));
+    // Legacy records can contain third-party renderer options. Only return the evidence.
+    const { compiled: _compiled, alternates: _alternates, ...artifact } =
+      archived as typeof archived & { compiled?: unknown; alternates?: unknown };
+    res.json({ artifact });
   });
 
   app.get("/v1/artifacts/:id/ref", async (req, res) => {
@@ -1046,27 +1040,33 @@ export async function createHttpApp(service: AnalysisService, options: {
     res.status(204).end();
   });
 
-  // Lightweight console (same API, no build step).
+  // Console URLs survive releases. Revalidate each page, module and stylesheet against its ETag
+  // so returning clients cannot silently pair an old recovery action with a new task protocol.
   const webRoot = new URL("../../web/", import.meta.url);
-  app.get("/task-stream.js", (_req, res) => {
-    void readFile(new URL("task-stream.js", webRoot), "utf8").then(
-      (code) => res.type("application/javascript").send(code),
-      () => res.status(404).end(),
-    );
-  });
-  app.get("/model-manager.js", (_req, res) => {
-    void readFile(new URL("model-manager.js", webRoot), "utf8").then(
-      (code) => res.type("application/javascript").send(code),
-      () => res.status(404).end(),
-    );
-  });
-  for (const file of ["connection-ui.js", "connection-ui.css", "select-menu.js", "select-menu.css", "composer-context.js", "chat-composer.js", "visual-plan.js", "visual-plan.css", "chat-attachments.js", "chat-history.js", "review-recovery.js", "canvases.js", "canvases.css", "explore.js", "charts.js", "table-dialog.js", "table-dialog.css", "workbench.js", "rail-resize.js", "workbench.css", "business-context.js", "glossary.js", "sql-library.js", "library-ui.js", "catalog.js", "assets.js", "task-activity.js", "task-tools.js", "task-progress.js", "answer-evidence.js", "answer-views.js", "business-report.js", "diagrams.js", "diagrams.css", "admin-console.js", "admin-console.css"]) {
-    app.get("/" + file, (_req, res) => { void readFile(new URL(file, webRoot), "utf8").then(code => res.type(file.endsWith("css") ? "text/css" : "application/javascript").send(code), () => res.status(404).end()); });
+  const sendConsoleAsset = (res: Response, type: string, body: string | Buffer) =>
+    res.set("Cache-Control", "no-cache").type(type).send(body);
+  for (const file of [
+    "task-stream.js", "model-manager.js", "connection-ui.js", "connection-ui.css", "select-menu.js", "select-menu.css",
+    "composer-context.js", "chat-composer.js", "chat-attachments.js", "chat-history.js", "review-recovery.js",
+    "canvases.js", "canvases.css", "explore.js", "result-order.js", "answer-surface.js", "table-dialog.js", "table-dialog.css",
+    "workbench.js", "rail-resize.js", "workbench.css", "business-context.js", "glossary.js", "sql-library.js",
+    "library-ui.js", "catalog.js", "assets.js", "task-activity.js", "task-tools.js", "task-progress.js", "task-steps.js",
+    "answer-evidence.js", "business-report.js", "diagrams.js", "diagrams.css", "admin-console.js", "admin-console.css",
+  ]) {
+    app.get("/" + file, (_req, res) => {
+      void readFile(new URL(file, webRoot), "utf8").then(
+        code => sendConsoleAsset(res, file.endsWith(".css") ? "text/css" : "application/javascript", code),
+        () => res.status(404).end());
+    });
   }
   app.get("/presentation/:file", (req, res) => {
-    if (!/^[a-zA-Z0-9_-]+\.js$/.test(req.params.file)) return void res.status(404).end();
+    if (!["index.js", "interactive-worker.js", "web-worker.js", "iui.js", "iui-icons.js", "bound-charts.js"].includes(req.params.file)) return void res.status(404).end();
+    if (req.params.file === "interactive-worker.js" || req.params.file === "web-worker.js") {
+      res.setHeader("content-security-policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'");
+      res.setHeader("cross-origin-resource-policy", "same-origin");
+    }
     void readFile(new URL("presentation/dist/" + req.params.file, webRoot)).then(
-      data => res.type("application/javascript").send(data), () => res.status(404).end());
+      data => sendConsoleAsset(res, "application/javascript", data), () => res.status(404).end());
   });
   // Brand assets are an explicit allowlist: a fixed filename can never escape `web/brand`.
   const brandTypes: Record<string, string> = { png: "image/png", svg: "image/svg+xml", ico: "image/x-icon" };
@@ -1080,22 +1080,15 @@ export async function createHttpApp(service: AnalysisService, options: {
   }
   // Browsers ask for /favicon.ico on their own; serve the same ICO the pages link to.
   app.get("/favicon.ico", (_req, res) => { void readFile(new URL("brand/favicon.ico", webRoot)).then((ico) => res.type("image/x-icon").setHeader("cache-control", "public, max-age=3600, must-revalidate").send(ico), () => res.status(404).end()); });
-  // Vendored ECharts: served from this origin so the console needs no CDN and no build step.
-  app.get("/vendor/echarts.min.js", (_req, res) => {
-    void readFile(new URL("vendor/echarts.min.js", webRoot)).then(
-      (code) => res.type("application/javascript").setHeader("cache-control", "public, max-age=604800").send(code),
-      () => res.status(404).end(),
-    );
-  });
   app.get(["/admin", "/accounts"], (_req, res) => {
     void readFile(new URL("accounts.html", webRoot), "utf8").then(
-      (html) => res.type("html").send(html),
+      (html) => sendConsoleAsset(res, "html", html),
       () => res.status(404).end(),
     );
   });
   app.get("/", (_req, res) => {
     void readFile(new URL("index.html", webRoot), "utf8").then(
-      (html) => res.type("html").send(html),
+      (html) => sendConsoleAsset(res, "html", html),
       () => res.type("text").send("web console not found; use the HTTP API"),
     );
   });

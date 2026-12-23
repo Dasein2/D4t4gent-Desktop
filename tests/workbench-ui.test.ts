@@ -9,7 +9,7 @@ import { testConfig, cleanup } from "./support.js";
 
 it("makes the shared web assets available before the Docker build bundles the presentation", async () => {
   const dockerfile = await readFile(new URL("../Dockerfile", import.meta.url), "utf8");
-  const [builder, runtime] = dockerfile.split(/^FROM /m).slice(1);
+  const [builder, runtime] = dockerfile.split(/^FROM /m).slice(-2);
   const build = builder!.indexOf("RUN npm run build");
   assert.ok(build > 0);
   assert.match(builder!.slice(0, build), /^COPY web \.\/web$/m, "trend.js imports ../table-dialog.css from the web root");
@@ -152,7 +152,8 @@ it("the command palette exposes model configuration only to administrators and l
     state, results: [], el: element,
     document: {
       body: { append() {} },
-      querySelector: (selector: string) => selector === "#btnCommands" ? trigger : { click: () => { modelOpens++; } },
+      querySelector: (selector: string) => selector === "#btnCommands" ? trigger :
+        selector === "dialog:modal" ? null : { click: () => { modelOpens++; } },
       addEventListener: (name: string, handler: (event: any) => void) => {
         if (name === "keydown") keyboardHandlers.push(handler);
       },
@@ -161,8 +162,8 @@ it("the command palette exposes model configuration only to administrators and l
   runInContext(source.slice(start, end), context);
   const labels = () => elements.get("command-list").children.map((item: any) => item.textContent) as string[];
   trigger.click();
-  assert.deepEqual(labels(), ["聚焦提问", "打开图表工作台", "刷新数据目录", "连接数据库后可刷新数据目录。"]);
-  assert.equal(elements.get("command-list").children[2].disabled, true);
+  assert.deepEqual(labels(), ["聚焦提问", "刷新数据目录", "连接数据库后可刷新数据目录。"]);
+  assert.equal(elements.get("command-list").children[1].disabled, true);
   const search = elements.get("command-dialog").children[1];
   search.value = "no-such-command";
   search.oninput();
@@ -210,11 +211,11 @@ it("console and workbench modules parse, and chart downloads retain live authent
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
   new Script(script.replace(/^import[^\n]*;\s*$/gm, ""));
-  for (const file of ["charts.js", "explore.js", "workbench.js", "business-context.js", "catalog.js", "assets.js", "task-activity.js", "task-tools.js", "task-progress.js", "answer-evidence.js", "glossary.js", "sql-library.js", "library-ui.js"]) {
+  for (const file of ["answer-surface.js", "explore.js", "workbench.js", "business-context.js", "catalog.js", "assets.js", "task-activity.js", "task-tools.js", "task-progress.js", "answer-evidence.js", "glossary.js", "sql-library.js", "library-ui.js"]) {
     const source = await readFile(new URL("../web/" + file, import.meta.url), "utf8");
     new Script(source.replace(/^import[^\n]*;\s*$/gm, "").replace(/export (?=(?:async )?function)/g, ""));
   }
-  const charts = await readFile(new URL("../web/charts.js", import.meta.url), "utf8");
+  const charts = await readFile(new URL("../web/answer-surface.js", import.meta.url), "utf8");
   const state = { token: "first-token" };
   const requests: Array<{ path: string; token?: string }> = [];
   const downloads: string[] = [];
@@ -248,7 +249,7 @@ it("console and workbench modules parse, and chart downloads retain live authent
     },
     state,
   });
-  runInContext(charts.replaceAll("export function", "function") + "\nvar chartUi = createCharts({ state });", context);
+  runInContext(charts.replaceAll("export function", "function") + "\nvar chartUi = createEvidenceFiles({ state });", context);
   await runInContext('chartUi.downloadFile("/v1/results/res_fixture/data.csv", "fallback.csv")', context);
   state.token = "rotated-token";
   await runInContext('chartUi.downloadFile("/v1/artifacts/art_fixture/data.csv", "fallback.csv")', context);
@@ -260,22 +261,18 @@ it("console and workbench modules parse, and chart downloads retain live authent
   assert.equal(revoked, 2);
 });
 
-it("the right rail groups evidence behind one tab, with results, figures and execution as panes", async () => {
+it("the evidence rail has only results and execution", async () => {
   const workbench = await readFile(new URL("../web/workbench.js", import.meta.url), "utf8");
   assert.match(workbench, /\["catalog", "目录"\],\s*\["evidence", "证据"\],\s*\["business", "知识"\]/);
-  assert.match(workbench, /\["results", "结果"\], \["charts", "图表"\], \["session", "执行"\]/);
-  // Diagrams only load when the figures pane is actually on screen.
-  assert.match(workbench, /activeEvidence !== "charts"/);
+  assert.match(workbench, /\["results", "结果"\], \["session", "执行"\]/);
+  assert.doesNotMatch(workbench, /activeEvidence !== "charts"|图表工作台/);
   // Narrow desktops start folded, but a stored choice wins.
   assert.match(workbench, /const narrowDesktop = matchMedia\("\(width < 1280px\)"\)/);
   assert.match(workbench, /storedCollapsed === null \? narrowDesktop\.matches/);
 });
 
-it("chart exports collapse into one menu instead of competing with the evidence actions", async () => {
-  const charts = await readFile(new URL("../web/charts.js", import.meta.url), "utf8");
-  assert.match(charts, /exportMenu\.append\(csv\)/);
-  assert.match(charts, /exportMenu\.append\(svg, png\)/);
-  assert.match(charts, /textContent = "导出 ▾"/);
-  assert.doesNotMatch(charts, /tools\.appendChild\(svg\)/);
-  assert.match(charts, /exportWrap\.addEventListener\("keydown"[\s\S]*?event\.key !== "Escape"[\s\S]*?event\.preventDefault\(\)[\s\S]*?closeExport\(true\)/);
+it("offers file downloads but no chart creation or rendering contract in the evidence helper", async () => {
+  const source=await readFile(new URL("../web/answer-surface.js", import.meta.url), "utf8");
+  assert.match(source,/downloadFile/);
+  assert.doesNotMatch(source,/ensureEcharts|buildChartCard|renderArtifactInto|figure-fit/);
 });

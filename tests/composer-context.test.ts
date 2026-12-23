@@ -100,8 +100,8 @@ test("visualization is optional, bound to its draft and restored only for the or
   toggle.onclick!();
   assert.equal(toggle.attributes.get("aria-pressed"), "true");
   assert.deepEqual({ ...picker.request().visualization }, {});
-  picker.setQuote("task_a", "去年各地区收入", undefined, "res_saved");
-  assert.equal(picker.request().visualization.result_id, "res_saved");
+  picker.setQuote("task_a", "去年各地区收入");
+  assert.deepEqual({...picker.request().visualization},{});
   state.sessionId = "sess_b"; picker.update(false);
   assert.equal(picker.request().visualization, undefined);
   state.sessionId = "sess_a"; picker.update(false);
@@ -109,8 +109,10 @@ test("visualization is optional, bound to its draft and restored only for the or
   assert.equal(toggle.attributes.get("aria-pressed"), "false");
   assert.equal(picker.request().visualization, undefined);
   assert.ok(picker.restore(submission));
-  assert.equal(picker.request().visualization.result_id, "res_saved");
+  assert.deepEqual({...picker.request().visualization},{});
   elements.clearReply!.onclick!();
+  assert.deepEqual({...picker.request().visualization},{});
+  toggle.onclick!();
   assert.equal(picker.request().visualization, undefined);
   assert.equal(picker.request().reply_to, undefined);
   assert.ok(elements.visualNotice!.hidden);

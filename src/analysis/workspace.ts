@@ -1,8 +1,8 @@
+import { parseResultValueRef } from "../business/types.js";
 import { z } from "zod";
 import type { HistoryStore } from "../agent/history.js";
 import type { ArtifactService } from "../artifacts/service.js";
 import type { DiagramRenderer } from "../artifacts/diagram-renderer.js";
-import { parseResultValueRef } from "../business/types.js";
 import type { SharedAssets } from "../db/shared-assets.js";
 import { AppError } from "../errors.js";
 import { parentResultIds, type ResultMeta, type ResultStore } from "../results/store.js";
@@ -57,41 +57,6 @@ export async function assertWorkspaceResult(store: ResultStore, sessionId: strin
   if (!relatedResults(results, id, asset)) throw new AppError("RESULT_NOT_FOUND", "The saved result is unavailable for workspace reuse");
 }
 
-/**
- * Optional eligibility for exploring an existing result, independent of permission to read its page.
- * Reuse the page metadata and load only its ancestors, avoiding a catalog scan on every page request.
- */
-export async function resultTrendEligible(
-  { history, results, sharedAssets }: { history: HistoryStore; results: ResultStore; sharedAssets?: SharedAssets },
-  ownerKey: string, root: ResultMeta,
-): Promise<boolean> {
-  try {
-    if (!Number.isInteger(root.rowCount) || root.rowCount < 2 || root.rowCount > 500 || root.columns.length < 2) return false;
-    const asset = sessionAsset(history, sharedAssets, root.sessionId, ownerKey);
-    const nodes = new Map([[root.id, root]]);
-    for (const meta of nodes.values()) {
-      if (meta.truncated !== "none" || meta.error || meta.synthetic || meta.business) return false;
-      const parents = parentResultIds(meta);
-      if (meta.lineage_v2 && (meta.lineage_v2.version !== 2 || !parents.length)) return false;
-      if (meta.lineage && !parents.includes(meta.lineage.parent_result_id)) return false;
-      for (const id of parents) {
-        if (nodes.has(id)) continue;
-        if (nodes.size >= MAX_LINEAGE_RESULTS) return false;
-        const parent = await results.get(id);
-        if (!parent || parent.id !== id || parent.sessionId !== root.sessionId) return false;
-        nodes.set(id, parent);
-      }
-    }
-    if (!relatedResults(nodes, root.id, asset)) return false;
-    if (nodes.size === 1) return true;
-    const current = sessionAsset(history, sharedAssets, root.sessionId, ownerKey);
-    return current?.ref === asset?.ref && current?.version === asset?.version;
-  } catch {
-    // Revoked access or unresolvable lineage disables this action without changing saved-page semantics.
-    return false;
-  }
-}
-
 function dataset(meta: ResultMeta, lineage: ResultMeta[]) {
   return {
     id: meta.id,
@@ -127,6 +92,17 @@ export class AnalysisWorkspace {
 
   private asset(sessionId: string, ownerKey: string): AssetVersion | undefined {
     return sessionAsset(this.history, this.shared, sessionId, ownerKey);
+  }
+
+  /** The result picker and the chart index must honor the same lineage as the workspace. */
+  async visibleResults(sessionId: string, ownerKey: string, sharedOnly = false) {
+    const asset = this.asset(sessionId, ownerKey);
+    if (!asset && sharedOnly) return undefined;
+    const rows = await this.results.listBySession(sessionId);
+    this.recheck(sessionId, ownerKey, asset);
+    if (!asset) return rows;
+    const results = new Map(rows.map(meta => [meta.id, meta]));
+    return rows.filter(meta => relatedResults(results, meta.id, asset));
   }
 
   async authorizedLineages(sessionId: string, ownerKey: string, ids: string[]) {

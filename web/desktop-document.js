@@ -1,32 +1,44 @@
 import { box, el, btn, menu, dialog, select, drag, clamp, field, copy, download, shortcut } from "./desktop-controls.js";
-import { editFilters, showStructure } from "./desktop-browser.js";
+import { editFilters, showStructure, withoutFilter } from "./desktop-browser.js";
 import { mountGrid, exportGrid } from "./desktop-grid.js";
+import { compareCells } from "./result-order.js";
 
-function resultSort(rows, column, direction) {
-  const compare = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "variant" });
+export function resultSort(rows, column, direction) {
   const sign = direction === "asc" ? 1 : -1;
-  return [...rows].sort((a, b) => {
-    const x = a[column],
-      y = b[column];
-    if (x === y) return 0;
-    if (x == null || y == null) return sign * (x == null ? -1 : 1);
-    if (typeof x === "number" && typeof y === "number") return sign * (x - y);
-    // String-valued exact decimals and 64-bit integers must not round-trip through Number.
-    const p = /^(-?)(\d+)(?:\.(\d+))?$/;
-    const u = p.exec(x),
-      v = p.exec(y);
-    if (u && v) {
-      if (u[1] !== v[1]) return sign * (u[1] ? -1 : 1);
-      const left = u[2].replace(/^0+/, ""),
-        right = v[2].replace(/^0+/, "");
-      return (
-        sign *
-        (u[1] ? -1 : 1) *
-        (left.length - right.length || left.localeCompare(right) || (u[3] || "").localeCompare(v[3] || ""))
-      );
-    }
-    return sign * compare.compare(String(x), String(y));
-  });
+  return [...rows].sort((a, b) => sign * compareCells(a[column], b[column]));
+}
+
+// Database rules use real column names. SQL results may contain two identical aliases.
+export function nextSort(tab, i, { multi, direction }) {
+  const table = tab.kind === "table";
+  const column = tab.data.columns[i].name;
+  const previous = tab.sort.find((s) => (table ? s.column === column : s.index === i));
+  const next = table && multi ? [...tab.sort] : [];
+  const slot = next.indexOf(previous);
+  if (slot >= 0) next.splice(slot, 1);
+  const dir = direction ?? (!previous ? "asc" : previous.direction === "asc" ? "desc" : "clear");
+  if (dir !== "clear") {
+    const rule = { column, direction: dir };
+    if (!table) rule.index = i;
+    next.splice(slot < 0 ? next.length : slot, 0, rule);
+  }
+  return next;
+}
+
+// A page sort lives with the grid, never the query. Changing pages or successfully
+// reloading the data replaces that grid state. A failed request keeps the old page intact.
+export function sourceRows(tab, exporting = false) {
+  const table = tab.kind === "table";
+  const rows = tab.sorted || tab.data.rows;
+  const size = tab.pageSize || 100;
+  const start = table ? 0 : tab.resultPage * size;
+  const local = tab.grid.pageSort;
+  if (exporting && !local) return rows;
+  const page = table ? rows : rows.slice(start, start + size);
+  if (!local) return page;
+  const sorted = resultSort(page, local.index, local.direction);
+  if (table || !exporting) return sorted;
+  return [...rows.slice(0, start), ...sorted, ...rows.slice(start + size)];
 }
 
 function mountSql(host, tab, actions) {
@@ -318,28 +330,58 @@ export function mountDocument(host, tab, actions) {
       void actions.run({ offset: 0, reset: true });
     });
   }
-  function order(i, multi, keyboard = false) {
-    if (tab.controller) return;
-    const name = tab.data.columns[i].name,
-      sort = tab.sort;
-    const previous = sort.find((s) => (table ? s.column === name : s.index === i));
-    const next = table && multi ? [...sort] : [];
-    const slot = next.indexOf(previous);
-    const rule = { column: name, direction: previous ? "desc" : "asc" };
-    // A SQL result may contain the same column label twice (e.g. a JOIN).
-    if (!table) rule.index = i;
-    if (slot >= 0) next.splice(slot, 1, ...(previous.direction === "desc" ? [] : [rule]));
-    else if (previous?.direction !== "desc") next.push(rule);
+  function order(i, options = {}) {
+    if (tab.controller || !tab.data?.columns[i] || tab.data.columns[i].masked) return;
+    const { pageOnly, direction, keyboard } = options;
+    const next = pageOnly ? tab.sort : nextSort(tab, i, options);
     if (next.length > 6) return actions.toast("最多同时按 6 个字段排序。");
     focusColumn = keyboard ? i : undefined;
-    tab.sort = next;
-    if (table) void actions.run({ offset: 0 });
-    else {
+    if (!pageOnly) {
+      tab.sort = next;
+      if (table) return void actions.run({ offset: 0 });
       tab.sorted = next.length ? resultSort(tab.data.rows, i, next[0].direction) : null;
       tab.resultPage = 0;
-      tab.grid = { widths: tab.grid.widths };
-      render();
     }
+    grid?.destroy();
+    grid = null;
+    const { widths, left } = tab.grid;
+    tab.grid = { widths, left };
+    if (pageOnly && direction !== "clear") tab.grid.pageSort = { column: tab.data.columns[i].name, index: i, direction };
+    render();
+  }
+  function sortChips() {
+    const chips = [];
+    const local = tab.grid.pageSort;
+    const label = (s) => s.column + (s.direction === "asc" ? " ↑" : " ↓");
+    if (local) {
+      const b = btn(
+        "close",
+        "当前页 · " + label(local),
+        () => order(local.index, { pageOnly: true, direction: "clear" }),
+        "清除当前页排序",
+        "db-condition",
+      );
+      b.disabled = !!tab.controller;
+      chips.push(b);
+    }
+    if (tab.sort.length) {
+      const scope = table ? "数据库" : "查询结果";
+      const b = btn(
+        "close",
+        scope + " · " + tab.sort.map(label).join("，"),
+        () => {
+          if (table) {
+            tab.sort = [];
+            void actions.run({ offset: 0 });
+          } else order(tab.sort[0].index, { direction: "clear" });
+        },
+        "清除" + scope + "排序",
+        "db-condition",
+      );
+      b.disabled = !!tab.controller;
+      chips.push(b);
+    }
+    return chips;
   }
   function exportMenu(anchor) {
     menu(
@@ -347,7 +389,7 @@ export function mountDocument(host, tab, actions) {
       ["csv", "tsv", "json"].map((type) => [
         "download",
         "导出" + (table ? "本页" : "查询结果") + "为 " + type.toUpperCase(),
-        () => exportGrid(tab.title, { ...tab.data, rows: tab.sorted || tab.data.rows }, type),
+        () => exportGrid(tab.title, { ...tab.data, rows: sourceRows(tab, true) }, type),
       ]),
     );
   }
@@ -395,14 +437,15 @@ export function mountDocument(host, tab, actions) {
     );
     filterBtn.disabled = busy || data.columns.every((c) => c.masked);
     const summary = box("db-conditions");
-    for (const f of tab.filters) {
+    for (const [i, f] of tab.filters.entries()) {
+      if (i > 0) summary.append(el("small", null, f.join ?? "AND"));
       const op = { null: "为 NULL", notNull: "非 NULL", starts: "开头是", contains: "包含" }[f.op] || f.op;
       const text = [f.column, op, ["null", "notNull"].includes(f.op) ? "" : f.value].join(" ");
       const b = btn(
         "close",
         text,
         () => {
-          tab.filters = tab.filters.filter((x) => x !== f);
+          tab.filters = withoutFilter(tab.filters, i);
           void actions.run({ offset: 0 });
         },
         "移除条件 " + text,
@@ -411,20 +454,7 @@ export function mountDocument(host, tab, actions) {
       b.disabled = busy;
       summary.append(b);
     }
-    if (tab.sort.length) {
-      const b = btn(
-        "close",
-        tab.sort.map((s) => s.column + " " + s.direction.toUpperCase()).join(", "),
-        () => {
-          tab.sort = [];
-          void actions.run({ offset: 0 });
-        },
-        "清除排序",
-        "db-condition",
-      );
-      b.disabled = busy;
-      summary.append(b);
-    }
+    summary.append(...sortChips());
     const toSql = btn("query", "SQL", () => actions.sql(data.editorSql + ";"), "在编辑器打开本页 SQL");
     toSql.disabled = busy || !!tab.error;
     const exp = btn("download", "导出", (e) => exportMenu(e.currentTarget), "导出本页", "db-compact");
@@ -509,7 +539,7 @@ export function mountDocument(host, tab, actions) {
     if (!table && data.hasMore) notes.push("只显示部分结果，调整返回上限或在 SQL 中分页。");
     notes.push("单元格最多保留 8,000 字符。");
     if (data.queries)
-      notes.push("手动查询额度 " + data.queries.used + " / " + data.queries.limit + "，包含执行计划检查，独立于 AI 分析。");
+      notes.push("手动查询 " + data.queries.used + " 次，包含执行计划检查，独立于 AI 分析。");
     const detail = btn(
       "info",
       "",
@@ -539,17 +569,7 @@ export function mountDocument(host, tab, actions) {
       detail.append(el("span", null, warning));
     }
     info.title = "数据库执行时间 · " + (data.bytes / 1024).toFixed(1) + " KB · " + data.columns.length + " 个字段";
-    const budget = data.queries,
-      remaining = budget?.limit - budget?.used;
-    const quota = btn(
-      null,
-      "余 " + remaining + " 次",
-      actions.renew,
-      "手动查询含预检，点击新建会话继续",
-      "db-warning db-quota",
-    );
-    quota.hidden = !budget || remaining > 10;
-    footer.replaceChildren(first, prev, page, next, sizes, el("div", "db-grow"), marker, quota, info, detail);
+    footer.replaceChildren(first, prev, page, next, sizes, el("div", "db-grow"), marker, info, detail);
   }
   function busy() {
     clearInterval(interval);
@@ -614,14 +634,22 @@ export function mountDocument(host, tab, actions) {
     const data = tab.data,
       size = tab.pageSize || 100;
     const start = table ? tab.offset : tab.resultPage * size;
-    const pageRows = table ? data.rows : (tab.sorted || data.rows).slice(start, start + size);
+    const pageRows = sourceRows(tab);
     if (!table) {
       const summary = el("span", "db-ellipsis", data.sql.replace(/\s+/g, " ").slice(0, 160));
       summary.title = data.sql.slice(0, 2000);
       const save = btn("download", "导出", (e) => exportMenu(e.currentTarget), "导出查询结果");
       save.disabled = !data.rows.length;
       out.prepend(
-        box("db-line db-result-heading", el("strong", "", "结果"), summary, el("span", "db-grow"), ...gridTools(), save),
+        box(
+          "db-line db-result-heading",
+          el("strong", "", "结果"),
+          summary,
+          ...sortChips(),
+          el("span", "db-grow"),
+          ...gridTools(),
+          save,
+        ),
       );
     }
     footer.hidden = false;
@@ -630,7 +658,8 @@ export function mountDocument(host, tab, actions) {
       title: tab.title,
       offset: start,
       filtered: tab.filters.length > 0,
-      sort: tab.sort,
+      sort: tab.grid.pageSort ? [tab.grid.pageSort] : tab.sort,
+      pageOnly: !!tab.grid.pageSort,
       order,
       filter: table ? filters : null,
       search: showFind,

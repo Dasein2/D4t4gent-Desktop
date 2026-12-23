@@ -59,7 +59,7 @@ it("allows a recovered model/tool failure to finish successfully", async () => {
   } finally { await f.close(); }
 });
 
-it("retains each queued task's own max_turns", async () => {
+it("counts turns separately for each queued task", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const f = await fixture(async (emit, goal) => {
@@ -67,12 +67,16 @@ it("retains each queued task's own max_turns", async () => {
     emit({ type: "turn_start" }); message(emit, "stop", "done"); emit({ type: "agent_settled" });
   });
   try {
-    const first = f.session.submit("first", { maxTurns: 10 });
-    const second = f.session.submit("second", { maxTurns: 1 });
+    const first = f.session.submit("first");
+    const second = f.session.submit("second");
     release();
     await until(() => !!second.finished_at);
-    assert.equal(f.broker.list(first.id).find((e) => e.type === "task_started")?.data.max_turns, 10);
-    assert.equal(f.broker.list(second.id).find((e) => e.type === "task_started")?.data.max_turns, 1);
+    assert.equal(first.turns, 1);
+    assert.equal(second.turns, 1);
+    for (const task of [first, second]) {
+      const started = f.broker.list(task.id).find(e => e.type === "task_started");
+      assert.ok(started && !("max_turns" in started.data));
+    }
   } finally { release(); await f.close(); }
 });
 
@@ -91,18 +95,24 @@ it("fails queued work before calling the model if cancellation invalidated the c
   } finally { release(); await f.close(); }
 });
 
-it("classifies turn exhaustion separately from user cancellation", async () => {
+it("continues past 40 tool turns and accepts the final answer", async () => {
   const f = await fixture((emit) => {
+    for (let i = 0; i < 41; i++) {
+      emit({ type: "turn_start" });
+      emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall" }] } });
+      emit({ type: "turn_end" });
+    }
     emit({ type: "turn_start" });
-    emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall" }] } });
+    message(emit, "stop", "Analysis complete");
     emit({ type: "turn_end" });
-    emit({ type: "agent_settled", aborted: true });
+    emit({ type: "agent_settled" });
   });
   try {
-    const task = f.session.submit("analyse", { maxTurns: 1 });
+    const task = f.session.submit("analyse");
     await until(() => !!task.finished_at);
-    assert.equal(task.status, "incomplete");
-    assert.equal(task.error?.code, "TASK_BUDGET_EXCEEDED");
+    assert.equal(task.status, "succeeded");
+    assert.equal(task.turns, 42);
+    assert.equal(task.answer, "Analysis complete");
   } finally { await f.close(); }
 });
 
@@ -118,16 +128,18 @@ it("does not use an earlier progress message as a final answer", async () => {
   } finally { await f.close(); }
 });
 
-it("enforces the turn limit on retry continuations without tool calls", async () => {
+it("counts retry continuations without tool calls", async () => {
   const f = await fixture((emit) => {
     emit({ type: "turn_start" }); message(emit, "error", "", "retryable"); emit({ type: "turn_end" });
     emit({ type: "auto_retry_start", attempt: 1 }); emit({ type: "turn_start" });
-    message(emit, "stop", "late answer"); emit({ type: "agent_settled", aborted: true });
+    message(emit, "stop", "late answer"); emit({ type: "agent_settled" });
   });
   try {
-    const task = f.session.submit("analyse", { maxTurns: 1 });
+    const task = f.session.submit("analyse");
     await until(() => !!task.finished_at);
-    assert.equal(task.status, "incomplete"); assert.equal(task.error?.code, "TASK_BUDGET_EXCEEDED");
+    assert.equal(task.status, "succeeded");
+    assert.equal(task.turns, 2);
+    assert.equal(task.answer, "late answer");
   } finally { await f.close(); }
 });
 
@@ -151,6 +163,31 @@ for (const cancel of [false, true]) {
     } finally { release(); await f.close(); }
   });
 }
+
+it("acknowledges a stop without waiting for a slow control connection and keeps the lane reserved", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture(async emit => {
+    emit({ type: "turn_start" });
+    await gate;
+    message(emit, "aborted");
+    emit({ type: "agent_settled", aborted: true });
+  });
+  try {
+    f.session.db.cancel = async () => { await gate; return true; };
+    const task = f.session.submit("slow stop");
+    const accepted = await Promise.race([f.session.cancelTask(task.id),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), 1000).unref())]);
+    assert.equal(accepted, true);
+    assert.equal(f.session.snapshot().cancelling_task_id, task.id);
+    assert.equal(f.session.snapshot().current_task_id, task.id);
+    release();
+    await until(() => !!task.finished_at);
+    assert.equal(task.status, "cancelled");
+    assert.equal(f.session.snapshot().current_task_id, null);
+    assert.equal(f.session.snapshot().cancelling_task_id, undefined);
+  } finally { release(); await f.close(); }
+});
 
 it("cancels only the requested queued task and preserves the active task", async () => {
   let release!: () => void;

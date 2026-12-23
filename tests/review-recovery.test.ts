@@ -16,7 +16,7 @@ it("distinguishes missing review, truncated and simulated data without claiming 
   assert.equal(problem.extra.length, 16);
   assert.equal(problem.extra_count, 80);
   assert.equal(describeCell(refs[2], { results: ["res_abcdefgh"] }, problem), "结果 1 · 第 3 行 · 第 3 列");
-  assert.match(explainReview(problem).hint, /80 处未经核对/);
+  assert.match(explainReview(problem).hint, /80 处引用未列入最终复核记录/);
 });
 
 it("selects the active question from variable-height turns and keeps the last short answer reachable", () => {
@@ -27,36 +27,36 @@ it("selects the active question from variable-height turns and keeps the last sh
   assert.equal(previewText("  问\n题📊编号  ", 4), "问 题📊…");
 });
 
-it("defers review and presentation schemas until ready, guards rechecks and rejects stale totals on recalculation", async t => {
+it("omits review for every phase, guards rechecks and rejects stale totals on recalculation", async t => {
   const h = await harness((turn, ids, phase) => {
     const ref = `${ids[0]}#row=0&col=1`;
     if (phase === 0) {
       if (turn === 0) return plan;
       if (turn === 1) return queries[0]!;
-      if (turn === 2) return { name: "analysis_review", args: { status: "supported", refs: [ref] } };
       return { content: `华东销售额 123.4500 ${ids[0]}#row=1&col=1` };
     }
     if (phase === 1) {
       if (turn === 0) return { name: "result_read", args: { result_id: ids[1] } };
-      if (turn === 1) return { name: "analysis_review", args: { status: "supported", refs: [ids[1] + "#row=0&col=0"] } };
-      if (turn === 2) return { name: "analysis_review", args: { status: "supported", refs: [ref] } };
       return { content: "华东销售额 123.4500 " + ref };
     }
-    if (phase === 2 && turn === 0) return { name: "analysis_review", args: { status: "supported", refs: [ref] } };
     return { content: "华东销售额 123.4500 " + ref };
   }, { compactTools: true });
   try {
     const { task } = await h.run("区域销售");
-    assert.equal(task.status, "incomplete");
+    assert.equal(task.status, "succeeded");
+    assert.equal(task.analysis_review, undefined);
+    Object.assign(task, {status:"incomplete", error:{code:"ANALYSIS_REVIEW_REQUIRED",message:"legacy"},
+      analysis_review:{status:"supported",refs:[h.ids[0]+"#row=0&col=1"],limitations:[]}});
     const [first, ready] = h.declarations;
     assert.ok(first!.names.includes("analysis_plan"));
-    for (const tool of ["analysis_review", "presentation_publish"]) {
+    for (const tool of ["analysis_review"]) {
       assert.ok(!first!.names.includes(tool));
-      assert.ok(ready!.names.includes(tool));
+      assert.ok(!ready!.names.includes(tool));
     }
-    assert.ok(first!.bytes + 7000 < ready!.bytes);
+    assert.ok(first!.bytes > 0 && ready!.bytes > 0);
+    assert.ok(!ready!.names.includes("presentation_publish"));
     t.diagnostic(`Pi schema bytes: ${first!.names.length} tools/${first!.bytes} before plan; ${ready!.names.length} tools/${ready!.bytes} ready`);
-    assert.equal(task.error?.review?.fields?.[task.analysis_review!.refs[0]!], "amount");
+    assert.ok(h.declarations.every(d => !d.names.includes("analysis_review")));
     const other = await h.session.db.query("SELECT 1 AS unrelated");
     h.ids.push(other.id);
     h.reset(1);
@@ -75,14 +75,14 @@ it("defers review and presentation schemas until ready, guards rechecks and reje
     assert.equal(attempt.status, "succeeded", JSON.stringify(attempt.error));
     assert.equal(attempt.queries_used, 0);
     const rejected = h.service.history.listEvents(attempt.id).filter(e => e.type === "tool_finished" && e.data.is_error);
-    assert.deepEqual(rejected.map(e => e.data.error_code), ["FORBIDDEN", "ANALYSIS_REVIEW_REQUIRED"]);
+    assert.deepEqual(rejected.map(e => e.data.error_code), ["FORBIDDEN"]);
     h.reset(2);
-    const stale = h.session.submit("按原口径重算", { context: { recovery: "recalculate", reply_to: task.id }, maxTurns: 2 });
+    const stale = h.session.submit("按原口径重算", { context: { recovery: "recalculate", reply_to: task.id } });
     await until(() => !!stale.finished_at, 15_000);
     assert.equal(stale.status, "incomplete");
-    assert.equal(stale.error?.review?.reason, "not_recalculated");
+    assert.equal(stale.error?.code, "COMPUTATION_INCOMPLETE");
     assert.ok(!h.service.history.listEvents(stale.id).some(e => e.type === "answer_ready"));
     await h.restart();
-    assert.deepEqual(h.session.getTask(task.id).error?.review, JSON.parse(JSON.stringify(task.error!.review)));
+    assert.equal(h.session.getTask(attempt.id).status, "succeeded");
   } finally { await h.close(); }
 });

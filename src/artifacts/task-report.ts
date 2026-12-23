@@ -14,7 +14,7 @@ const titles = { lineage: "Pi 调用链路", timing: "耗时分析", metric: "�
 type View = keyof typeof titles;
 type Records = { results: Map<string, ResultMeta>; charts: Artifact[]; links: DiagramLink[]; notes: string[] };
 type Value = { field: string; value: string; source: string; row: number };
-type Output = { id: string; title: string; rows: number; fields: string; parents: string[]; sql?: string; figures: string[] };
+type Output = { id: string; title: string; rows: number; fields: string; parents: string[]; sql?: string; shortened?: boolean; formattedSql?: string; figures: string[] };
 
 export interface TaskReport {
   schema_version: 2;
@@ -37,16 +37,22 @@ const label = (r: ResultMeta) => r.label?.trim() || r.business?.metric.label || 
   r.columns.slice(0, 3).map(c => c.name).join("、") || "保存结果";
 
 function outputs({ results, charts }: Records): Output[] {
-  return [...results.values()].map(r => ({
-    id: r.id, title: label(r).slice(0, 140), rows: r.rowCount,
-    fields: r.columns.slice(0, 18).map(c => `${c.name} (${c.type})`).join("、").slice(0, 600),
-    parents: parentResultIds(r).map(id => results.get(id)).map(item => item ? label(item).slice(0, 90) : "上游记录不可用"),
-    // Display the authorized saved query only. Never copy SQL from a failed tool attempt.
-    sql: !r.upload && !r.lineage_v2 && r.sql?.trim() ? r.sql.trim().slice(0, 1600) + (r.sql.trim().length > 1600 ? "\n…" : "") : undefined,
-    figures: charts.filter(c => c.source.result_id === r.id).map(({ spec }) => [
-      spec.title || spec.type, spec.x && "X 轴：" + spec.x.field, spec.value && "数值：" + spec.value.field,
-    ].filter(Boolean).join(" · ")),
-  }));
+  let remaining = 128_000;
+  return [...results.values()].map(r => {
+    const sql = !r.upload && !r.lineage_v2 ? r.sql?.trim() : undefined;
+    const excerpt = sql?.slice(0, Math.min(16_000, remaining));
+    remaining -= excerpt?.length ?? 0;
+    return {
+      id: r.id, title: label(r).slice(0, 140), rows: r.rowCount,
+      fields: r.columns.slice(0, 18).map(c => `${c.name} (${c.type})`).join("、").slice(0, 600),
+      parents: parentResultIds(r).map(id => results.get(id)).map(item => item ? label(item).slice(0, 90) : "上游记录不可用"),
+      // Display the authorized saved query only. Never copy SQL from a failed tool attempt.
+      sql: excerpt || undefined, ...(sql && sql !== excerpt && { shortened: true }),
+      figures: charts.filter(c => c.source.result_id === r.id).map(({ spec }) => [
+        spec.title || spec.type, spec.x && "X 轴：" + spec.x.field, spec.value && "数值：" + spec.value.field,
+      ].filter(Boolean).join(" · ")),
+    };
+  });
 }
 
 // Only a resolved, authorized cell can occupy a number in the brief. Never round a
@@ -113,8 +119,6 @@ export async function buildTaskReport(view: View, task: TaskRecord, records: Rec
         ...refs.map((id, i) => ({ type: "ref" as const, id, label: `[${i + 1}] ${values[i]!.field}` })),
         ...links.filter(l => l.type !== "ref"),
       ];
-      draft.figures = records.charts.flatMap(chart => chart.compiled?.option
-        ? [{ title: chart.spec.title || "分析图表", option: chart.compiled.option }] : []);
     }
   }
   if (view === "lineage") data.limitations.push(...(review?.limitations ?? []));

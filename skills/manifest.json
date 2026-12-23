@@ -113,7 +113,7 @@
           "id": "main",
           "file": "SKILL.md",
           "description": "Main analysis guidance",
-          "sha256": "586344bb8cd3fa4494c552e43ad8b4e9039b4f68b39d8e97107aa507976362c3"
+          "sha256": "ceb417778ace684523c97c9a262f2466855d5e4eec30ea6ee3d63719cd42fa6a"
         },
         {
           "id": "join-coverage",
@@ -131,47 +131,47 @@
     },
     {
       "id": "data-visualization",
-      "version": "1.1.0",
-      "description": "Design charts around the comparison and bind them to prepared evidence.",
+      "version": "3.0.0",
+      "description": "Bind d4-iui charts, metrics and tables to authorized saved results.",
       "when": "choosing a chart or presenting trends, distributions, and comparisons.",
       "resources": [
         {
           "id": "main",
           "file": "SKILL.md",
           "description": "Main analysis guidance",
-          "sha256": "f0a176579b99ac7cb60bd9ae4bc3899c4eee6e72b274b0c2a604ba9b1015a5f6"
+          "sha256": "66b4df2a8ded194c48c7d9c2f4e3cbcadb13f2c6599fe63e29b7b14249c09e1e"
         },
         {
           "id": "chart-preparation",
           "file": "examples/chart-preparation.md",
-          "description": "Prepare data for a regional comparison with chart_create.",
-          "sha256": "22970daaa43d53049e2188063439adc3e016b6e6221f6fc1cce53b13f2bf8bb5"
+          "description": "Show daily character clicks in a d4-iui heatmap and table using one authorized result.",
+          "sha256": "c5110d1f2628cb38ff7be7ff8cde5b52b439f9b8cf969526b3a19f61a490372d"
         },
         {
           "id": "comparison",
           "file": "references/comparison.md",
           "description": "Comparison and uncertainty design",
-          "sha256": "6e6c784c955f683ebf155b7938ab5105d4dbce13af6d4431f28fbcd32700fef3"
+          "sha256": "0bff036a68add84384eeeea92a15b669722bea5c6076b58647563a041f936bc1"
         }
       ]
     },
     {
       "id": "generative-ui",
-      "version": "1.0.0",
-      "description": "Plan the simplest supported interactive presentation from authorized evidence.",
+      "version": "3.0.0",
+      "description": "Design d4-iui layouts, linked controls and clearly labeled simulations.",
       "when": "choosing interactive answer views, layouts, or drill-down behavior.",
       "resources": [
         {
           "id": "main",
           "file": "SKILL.md",
           "description": "Main analysis guidance",
-          "sha256": "a4e9e12ef7b1586994b3e9035978820bcaee5a5840dc649aba1592dfdf3946f7"
+          "sha256": "16c0d0cff733640ec9928922bac38df5cd44a6013138d62e3c92f71030405589"
         },
         {
           "id": "scenario-view",
           "file": "examples/scenario-view.md",
-          "description": "Explain a supported bound scenario and the assumptions it preserves.",
-          "sha256": "8069c8a918bec72837ab9e24170a59bd7a6b6ebf82f5b5ba6ae61d7f97605c40"
+          "description": "Simulate a percentage change for the selected date and character in a click heatmap.",
+          "sha256": "ffa0655329bf2664695c102630ad6b66b4e88b869d94483c467510bc0470a57d"
         }
       ]
     }

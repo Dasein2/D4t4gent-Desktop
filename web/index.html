@@ -351,39 +351,6 @@
   .code-block pre { margin: 0; border: 0; border-radius: 0; }
   .code-block.collapsed .code-head { border-bottom: 0; }
   .code-block.collapsed pre { display: none; }
-  .chart-card { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; margin: 10px 0; background: var(--panel); box-shadow: var(--shadow-sm); }
-  .chart-card .cc-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
-  .chart-card .cc-heading { display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; gap: 3px; }
-  .chart-card .cc-title { font-weight: 600; font-size: 13px; line-height: 24px; min-width: 0; overflow-wrap: anywhere; }
-  .chart-card .cc-lineage { display: inline-grid; place-items: center; width: 24px; min-height: 24px; margin-left: 4px; padding: 0; vertical-align: middle; color: var(--muted); }
-  .chart-card .cc-lineage .icon { width: 15px; height: 15px; }
-  .chart-card .cc-meta { font: 11px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
-  .chart-card .cc-plot { width: 100%; min-height: 180px; }
-  .chart-card .cc-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
-  .chart-card .cc-actions button { font-size: 12px; min-height: 28px; padding: 3px 9px; }
-  .chart-card .cc-actions button[aria-pressed="true"] { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
-  .chart-card .cc-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
-  .chart-card .cc-seg { display: inline-flex; flex: none; }
-  .chart-card .cc-seg button { border-radius: 0; margin-left: -1px; }
-  .chart-card .cc-seg button:not([aria-pressed="true"]) { border-color: var(--border); }
-  .chart-card .cc-seg button[aria-pressed="true"] { position: relative; }
-  .chart-card .cc-seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
-  .chart-card .cc-seg button:last-child { border-radius: 0 6px 6px 0; }
-  .chart-card .cc-seg button:only-child { border-radius: 6px; }
-  /* The negative side margin keeps the track on the card's content edge; the padding gives the hover and focus ring room. */
-  .chart-card .cc-switch { display: inline-flex; flex: none; align-items: center; gap: 7px; min-height: 24px; padding: 2px 5px; margin: 0 -5px; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12px; cursor: pointer; }
-  .chart-card .cc-switch-track { position: relative; width: 30px; height: 17px; border-radius: 999px; background: var(--border); transition: background .15s ease; }
-  .chart-card .cc-switch-knob { position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s ease; }
-  .chart-card .cc-switch.on { color: var(--accent); }
-  .chart-card .cc-switch.on .cc-switch-track { background: var(--accent); }
-  .chart-card .cc-switch.on .cc-switch-knob { transform: translateX(13px); }
-  .chart-card .cc-note { font: 11px/1.6 var(--mono); color: var(--muted); margin-top: 6px; }
-  .chart-card .cc-table { margin-top: 10px; }
-  .chart-card .cc-sources { border-top: 1px solid var(--border); color: var(--muted); margin-top: 10px; padding-top: 9px; font-size: 12px; }
-  .chart-card .cc-sources summary { width: fit-content; cursor: pointer; }
-  .chart-card .cc-sources dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; }
-  .chart-card .cc-sources dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
-  .chart-card .cc-sources pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .pill { font: 11px/1.5 var(--mono); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); white-space: nowrap; }
   .pill.running { color: var(--warn); border-color: var(--warn-border); background: var(--warn-bg); }
   .pill.succeeded { color: var(--ok); border-color: var(--ok-border); background: var(--ok-bg); }
@@ -656,7 +623,6 @@
 <link rel="stylesheet" href="/diagrams.css" />
 <link rel="stylesheet" href="/connection-ui.css" />
 <link rel="stylesheet" href="/select-menu.css" />
-<link rel="stylesheet" href="/visual-plan.css" />
 </head>
 <body data-auth-locked>
 <section class="panel" id="accountGate" aria-labelledby="accountTitle">
@@ -899,7 +865,7 @@
     <div id="messages">
       <div class="empty-state" id="welcome">
         <div class="empty-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M4 19V9m8 10V4m8 15v-7M2 22h20" /><path d="m16 5 2-3 2 3m-2-3v6" /></svg></div>
-        <h3>从一个好问题开始</h3>
+        <h3 id="welcomeHeading">从一个好问题开始</h3>
         <p class="empty-description" id="welcomeDescription">添加数据库连接后，即可用自然语言提问。</p>
         <div class="welcome-actions" id="welcomeActions">
           <button class="primary press-feedback" type="button" id="welcomeOpenHistory" hidden>打开最近会话</button>
@@ -914,7 +880,7 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 9 12l4 4 8-11m-6 0h6v6" /></svg>
             <strong>分析变化趋势</strong><span>追踪表现，发现增长机会</span>
           </button>
-          <button class="prompt-card" data-prompt="检查最近三个月的业务数据，找出关键指标的异常波动，结合相关维度分析可能原因，并生成图表。">
+          <button class="prompt-card" data-prompt="检查最近三个月的业务数据，找出关键指标的异常波动，结合相关维度分析可能原因。">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
             <strong>发现异常信号</strong><span>定位波动，寻找背后原因</span>
           </button>
@@ -960,7 +926,7 @@
         </div>
       </div>
       <div class="composer-actions">
-        <button type="button" class="model-chip" id="btnVisualPlan" aria-pressed="false" title="仅本次提问启用，确认口径和图表后生成交互视图" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M8 16v-4m5 4V7m5 9V9"/></svg>可视化分析</button>
+        <button type="button" class="model-chip" id="btnVisualPlan" aria-pressed="false" title="仅本次提问要求模型生成 Intelligent UI 视图" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M8 16v-4m5 4V7m5 9V9"/></svg>可视化</button>
         <button type="button" class="model-chip" id="btnAnalysisSettings" aria-haspopup="true" aria-expanded="false" aria-controls="analysisSettings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg>分析设置</button>
         <div class="analysis-settings" id="analysisSettings" data-open="false">
         <div id="scopeControl" class="scope-control">
@@ -1095,23 +1061,22 @@
 
 <script type="module">
 import { mountConnectionUI, connectionProof, connectionError } from "./connection-ui.js";
-import { followTask } from "/task-stream.js";
+import { followTask, isTerminal } from "/task-stream.js";
 import { createTaskActivity } from "/task-activity.js";
-import { createTaskProgress } from "/task-progress.js";
-import { renderAnswer, attachResultEvidence, splitAnswerEvidence } from "/answer-evidence.js";
-import { createAnswerViews } from "/answer-views.js";
+import { createTaskSteps } from "/task-steps.js";
+import { createTaskProgress, taskStatusLabel } from "/task-progress.js";
+import { renderAnswer, attachResultEvidence, splitAnswerEvidence, resultColumnLabel } from "/answer-evidence.js";
 import { initTableDialogs } from "/table-dialog.js";
 import { createProcessRenderer } from "/task-tools.js";
-import { createExplorer } from "/explore.js";
+import { createExplorer, sqlPreview } from "/explore.js";
 import { initWorkbench } from "/workbench.js";
 import { initRailResize } from "/rail-resize.js";
-import { createCharts, createHistoryFigures, answerFigures } from "/charts.js";
+import { createEvidenceFiles, createHistoryFigures, answerFigures } from "/answer-surface.js";
 import { createDiagramViewer } from "/diagrams.js";
 import { createBusinessReports } from "/business-report.js";
 import { initAssets, sessionTitle } from "/assets.js";
 import { initComposerContext } from "/composer-context.js";
-import { initChatComposer, replySummary } from "/chat-composer.js";
-import { visualPlanCard } from "/visual-plan.js";
+import { initChatComposer, replySummary, copyText } from "/chat-composer.js";
 import { initAttachments, encodeAttachments } from "/chat-attachments.js";
 import { initCanvases } from "/canvases.js";
 import { initChatHistory, followLatest } from "/chat-history.js";
@@ -1157,12 +1122,23 @@ const state = {
   lastTextNode: null,
   trailingText: false,
 };
-const { downloadFile, artifactTable, buildChartCard, renderArtifactInto, ensureEcharts } = createCharts({
-  api, state, authHeaders, escapeHtml, cellToString, openRef, openResult, refreshContext: () => workbench.refreshContext(),
-  openLineage: artifact => diagrams.generate({ kind: "lineage", target: { type: "chart", id: artifact.id } }, artifact.session_id),
+const { downloadFile, artifactTable } = createEvidenceFiles({
+  state, authHeaders, escapeHtml, cellToString, openRef,
+  // A browser can acknowledge the handoff, but cannot confirm a disk write.
+  onDownload(phase) {
+    $("downloadNotice")?.remove();
+    if (window.d4Desktop || phase === "start") return;
+    const notice = document.createElement("div");
+    notice.id = "downloadNotice";
+    notice.setAttribute("role", "status");
+    const host = document.activeElement?.closest("dialog:modal") || [...document.querySelectorAll("dialog:modal")].at(-1) || document.body;
+    host.append(notice);
+    notice.textContent = "已发起下载，请在浏览器的下载列表中查看。";
+    setTimeout(() => notice.remove(), 3600);
+  },
 });
-const exploreResult = createExplorer({ api, downloadFile, openRef, refreshContext: () => workbench.refreshContext() });
-const renderBusinessReport = createBusinessReports({ api, openRef, ensureEcharts });
+const exploreResult = createExplorer({ api, downloadFile, copyText, openRef, resultInfo: id => workbench.resultInfo(id), engine: () => state.session?.engine, refreshContext: () => workbench.refreshContext() });
+const renderBusinessReport = createBusinessReports({ api, openRef });
 let presentationModule;
 /**
  * Show the interactive view of one task: a staged preview while it runs and the confirmed view once
@@ -1170,11 +1146,12 @@ let presentationModule;
  * re-authorized snapshot is fetched. A mounted preview is promoted, never left stale.
  */
 async function showPresentation(host, task, payload = null, signal) {
-  if (!task.surface_id || !["running", "succeeded"].includes(task.status)) return;
+  if (!task.surface_id || (!["running", "succeeded"].includes(task.status) && task.error?.code !== "TABLE_PARTIAL")) return;
   const existing = host.querySelector("d4-analysis");
-  if (existing?.surfaceState && !payload && (task.status !== "succeeded" || existing.surfaceState.status === "published")) return;
+  if (existing?.surfaceState && !payload && (task.status === "running" || existing.surfaceState.status === "published")) return;
   const holder = existing ?? document.createElement("d4-analysis");
   if (!existing) {
+    if (!signal && task.id === state.taskId && !state.taskMeta?.restored) holder.dataset.fresh = "";
     holder.textContent = "正在加载交互视图…";
     host.insertBefore(holder, host.querySelector(".task-process"));
   }
@@ -1185,36 +1162,65 @@ async function showPresentation(host, task, payload = null, signal) {
     if (!holder.isConnected) return;
     const path = "/v1/tasks/" + encodeURIComponent(task.id);
     await mount(holder, task.surface_id, payload, {
-      openRef, openResult, ensureEcharts, buildChartCard,
+      openRef, openResult,
       fetch: () => api(path + "/presentation", { signal }),
-      // Only a confirmed view persists interactions; a staged preview stays read-only.
+      // Preview inputs stay local until this task succeeds.
       interact: canSave ? body => api(path + "/interaction", { method: "POST", body }) : undefined,
-      apply: next => showPresentation(host, task, next),
-      onResultLabels: labels => { if (holder.isConnected) workbench.setViewLabels(task.id, labels); },
+      apply: async next => showPresentation(host, task, next ?? await api(path + "/presentation")),
+      onResultLabels: (labels, fields) => { if (holder.isConnected) workbench.setViewLabels(task.id, labels, fields); },
       followUp: canSave ? view => draftViewFollowUp(task, view) : undefined,
+      weave: (body, blocks, offsets) => interleaveAnswer(holder, body, blocks, offsets),
     });
     if (holder.isConnected) canvases.attach(holder, task, flushView);
   } catch {
-    holder.processor?.dispose();
+    holder.surfaceState?.live?.dispose();
     holder.surfaceState = undefined;
     holder.textContent = "交互视图暂不可用，请查看正文与证据。";
   }
+}
+
+// Keep the canonical answer available for copy, SQL disclosures and fallback. Only the
+// checked Markdown (never frame contents) can create evidence links in the workbench.
+function interleaveAnswer(holder, body, blocks, offsets) {
+  const message = holder.closest(".msg.assistant");
+  const answer = message?.querySelector(".text.final");
+  const text = answer?.answerSource;
+  const original = answer?.querySelector(".answer-prose");
+  if (!original || !text || !offsets.some(n=>n < text.length) ||
+      offsets.some((n,i)=>!Number.isInteger(n)||n<0||n>text.length||i&&n<offsets[i-1])) return;
+  const citations = new Map(), fragments = [];
+  let start = 0;
+  for (const [i,end] of [...offsets,text.length].entries()) {
+    const source = splitAnswerEvidence(text.slice(start,end)).answer;
+    start=end;
+    if (!source) continue;
+    const part = document.createElement("div");
+    part.className="answer-prose web-prose";
+    part.innerHTML=renderMarkdown(source,{citations});
+    body.insertBefore(part,blocks[i]??null);
+    fragments.push(part);
+  }
+  original.hidden=true;
+  return () => { original.hidden=false; fragments.forEach(n=>n.remove()); };
 }
 
 /** Drop a staged preview whose evidence was withdrawn or whose task ended without a confirmed view. */
 function clearPresentation(host) {
   const holder = host?.querySelector("d4-analysis");
   if (!holder) return;
-  holder.processor?.dispose();
   holder.remove();
 }
 
 function viewSummary(view, question) {
-  const describe = value => value && typeof value === "object"
-    ? [value.start || "不限", value.end || "不限"].join(" 至 ") : String(value ?? "空值");
-  return [view.title || question || "分析视图",
-    ...view.filters.map(f => f.label + (f.type === "Slider" ? " ≥ " : f.type === "Trend" ? " · " : "为") + describe(f.value)),
-    ...view.scenarios.map(s => s.label + " 模拟 " + s.percent + "%")].join(" · ");
+  const inputs = view.interactive;
+  const choices = Object.entries(inputs?.inputs || {}).map(([key,value])=>{
+    if (key === "selected" && Number.isInteger(value)) return "已选 " + (inputs.rowLabel ?? ("第 " + (value + 1) + " 行"));
+    const control = inputs.controls?.[key] || {};
+    const label = control.label || (control.options ? "已选" : key);
+    const option = Number.isInteger(value) && control.options?.[value];
+    return label + " " + (option || (typeof value==="boolean" ? (value?"开启":"关闭") : String(value)+(control.unit || "")));
+  });
+  return [view.title || question || "分析视图", ...choices].join(" · ");
 }
 function draftViewFollowUp(task, view) {
   if (state.pendingQuestion || composer.busy()) { setAnalysisStatus("请先完成当前操作，再追问视图。", true); return; }
@@ -1222,27 +1228,8 @@ function draftViewFollowUp(task, view) {
   if (!state.sessionReady) setAnalysisStatus("追问已放入输入框，恢复分析后即可发送。");
 }
 
-function draftCanvas(section, task) {
-  section.dataset.visualTask = task.id;
-  workbench.visualActions();
-}
-
-function visualizeResult(result, label) {
-  if (!state.visualizationEnabled || state.sessionId !== result.sessionId) return;
-  if (state.taskId || composer.busy() || state.pendingQuestion) return setAnalysisStatus("请先完成当前分析。", true);
-  if ($("goal").value.trim() || attachments.files.length || composerContext.request()?.reply_to)
-    return setAnalysisStatus("请先处理输入框里的草稿、附件或引用。", true);
-  const focus = composer.draft("沿用这份结果的统计口径，分析主要变化。");
-  if (typeof focus !== "function") return setAnalysisStatus(focus, true);
-  composerContext.setQuote(result.taskId, label, undefined, result.id);
-  setMobilePanel();
-  if (!state.sessionReady) setAnalysisStatus("恢复分析后即可发送。");
-  focus();
-}
-
-const renderAnswerView = createAnswerViews({ api, openRef, openResult, cell: cellToString });
 initTableDialogs(document);
-const diagrams = createDiagramViewer({ api, state, authHeaders, openResult, openRef, renderChart: renderArtifactInto,
+const diagrams = createDiagramViewer({ api, state, authHeaders, openResult, openRef,
   onCreated: session => workbench.refreshDiagrams(session),
   onFollowUp(request) {
     const focus = composer.draftFollowUp(request);
@@ -1289,8 +1276,7 @@ for (const button of mobilePanels) button.onclick = () => {
 mobileConversation.onclick = () => setMobilePanel();
 stackedWorkspace.addEventListener("change", () => setMobilePanel());
 document.body.append($("connectionDialog"));
-const workbench = initWorkbench({ api, state, openResult, buildChartCard, openSession, renderBusinessReport, openSource: openSqlSource, diagrams,
-  onVisualize: visualizeResult,
+const workbench = initWorkbench({ api, state, downloadFile, openResult, openSession, renderBusinessReport, openSource: openSqlSource, diagrams,
   onCompose: () => { setMobilePanel(); composer.update(); },
   onCatalogReveal: () => { if (stackedWorkspace.matches) setMobilePanel("context"); },
 });
@@ -1338,10 +1324,15 @@ const composer = initChatComposer({ api, state, context: composerContext, attach
 });
 initChatHistory($("messages"));
 const latestTurn = followLatest($("messages"), $("jumpLatest"));
-const canvases = initCanvases({ api, state, openRef, draft: text => composer.draft(text),
+const canvases = initCanvases({ api, state, openRef, draft: (text, citation) => {
+    const focus = composer.draft(text);
+    if (citation && typeof focus === "function") composerContext.setQuote(citation.task, citation.label, citation.revision, citation.id);
+    return focus;
+  },
+  flush: async host => (await (presentationModule ??= import("/presentation/index.js"))).flushView(host),
   render: async (host,id,snapshot,handlers) => {
     const { mount } = await (presentationModule ??= import("/presentation/index.js"));
-    if(host.isConnected) await mount(host,id,snapshot,{ openRef,openResult,ensureEcharts,buildChartCard,...handlers });
+    if(host.isConnected) await mount(host,id,snapshot,{ openRef,openResult,...handlers });
   },
 });
 $("btnResumeModel").onclick = event => showSessionModels(event.currentTarget);
@@ -1377,30 +1368,39 @@ setInterval(() => {
 }, 1000);
 
 // 定时轮询会话状态；慢请求不会重叠，也不延长数据库会话的空闲 TTL。
+function trackBackgroundTasks(sessions) {
+  const previous = new Map(state.sessions.map((s) => [s.session_id, s]));
+  for (const next of sessions) {
+    const prev = previous.get(next.session_id);
+    const taskFinished = prev?.current_task_id && !next.current_task_id;
+    if (taskFinished && next.session_id !== state.sessionId) state.unreadSessions.add(next.session_id);
+  }
+  return previous;
+}
 let pollingSessions = false;
 setInterval(async () => {
   if ((!state.account && !state.token && !window.d4Desktop) || pollingSessions) return;
   if (window.d4Desktop && document.hidden) return;
   pollingSessions = true;
+  const version = historyListVersion;
   const active = state.session;
   try {
     const { sessions } = await api("/v1/sessions");
+    if (version !== historyListVersion) return;
     const current = sessions.find((session) => session.session_id === active?.session_id);
+    // The SSE transport can remain open without delivering its last event.
+    if (active === state.session && current && state.taskId && current.current_task_id !== state.taskId)
+      void reconcileTask(state.taskId);
     if (active?.status === "ready" && active === state.session && !pendingSessionId &&
         current && current.created_at === active.created_at && ["unavailable", "closed"].includes(current.status)) {
       applySession({ ...active, status: current.status, unavailable_reason: current.unavailable_reason });
     }
-    // 检测任务完成：从有 current_task_id 变为无，且不是当前会话
-    for (const next of sessions) {
-      const prev = state.sessions.find((s) => s.session_id === next.session_id);
-      const taskFinished = prev?.current_task_id && !next.current_task_id;
-      if (taskFinished && next.session_id !== state.sessionId) state.unreadSessions.add(next.session_id);
-    }
-    const previous = new Map(state.sessions.map((s) => [s.session_id, s]));
+    const previous = trackBackgroundTasks(sessions);
     const changed = sessions.length !== state.sessions.length || sessions.some((next) => {
       const prev = previous.get(next.session_id);
-      return !prev || prev.current_task_id !== next.current_task_id ||
-        prev.status !== next.status || prev.title !== next.title;
+      return !prev || prev.current_task_id !== next.current_task_id || prev.cancelling_task_id !== next.cancelling_task_id ||
+        prev.status !== next.status || prev.title !== next.title ||
+        prev.tasks?.find(t => t.id === prev.current_task_id)?.status !== next.tasks?.find(t => t.id === next.current_task_id)?.status;
     });
     if (!changed) return;
     state.sessions = sessions;
@@ -1493,6 +1493,7 @@ $("loginForm").onsubmit = async (event) => {
   } finally { $("btnLogin").disabled = false; }
 };
 $("btnLogout").onclick = async () => {
+  if (globalThis.d4Desktop?.workspace?.dirty() && !window.confirm("当前窗口有未保存的 SQL 草稿，确定退出登录？")) return;
   $("btnLogout").disabled = true;
   try { await api("/v1/auth/logout", { method: "POST" }); reloadAfterAccountChange(); }
   catch (error) { setStatus("connStatus", "退出失败：" + error.message, "err"); }
@@ -1712,7 +1713,7 @@ function profileEntry(entry) {
 }
 
 $("goal").addEventListener("input", () => {
-  if (!state.sessionId) renderComposerNotice();
+  if (!state.sessionId || state.session?.agent?.model_ready === false) renderComposerNotice();
 });
 
 function renderComposerNotice() {
@@ -1728,6 +1729,13 @@ function renderComposerNotice() {
     text.textContent = "问题暂存在本页，连接后可发送。刷新后会清空。";
     action.textContent = welcomeConnect.textContent;
     action.onclick = () => welcomeConnect.click();
+    return;
+  }
+  if (state.sessionReady && state.session?.agent?.model_ready === false) {
+    notice.hidden = !$("goal").value.trim();
+    text.textContent = "已保留问题，选择可用模型后即可发送。";
+    action.textContent = "选择模型";
+    action.onclick = event => { event.stopPropagation(); showSessionModels(action); };
     return;
   }
   welcomeConnect.hidden = false;
@@ -1755,7 +1763,9 @@ function renderWelcome() {
   welcomeConnect.textContent = hasConnections ? "选择数据库" : "添加数据库";
   welcomeConnect.classList.toggle("primary", !hasHistory);
   welcomeConnect.onclick = hasConnections ? chooseDatabase : () => openConnectionEditor();
-  welcomeDescription.textContent = state.sessionReady
+  welcomeDescription.textContent = state.sessionReady && state.session?.agent?.model_ready === false
+    ? "可直接查表或执行只读 SQL，提问前需选择可用模型。"
+    : state.sessionReady
     ? "选择一个示例，或输入你想了解的业务问题。"
     : reopen ? "重新连接原数据库后即可提问，或选择其他数据库开始新分析。"
     : hasHistory ? "继续最近一次分析，或选择数据库开始新分析。"
@@ -1890,7 +1900,7 @@ function openConnectionEditor(profile = null, resumeId = null) {
   dialog.dataset.resumeId = resumeId || "";
   $("connectionTitle").textContent = resumeId ? "填写原连接以恢复分析" : profile ? "连接设置" : "添加数据库连接";
   $("profileName").value = profile?.name || "";
-  $("profileName").readOnly = Boolean(profile);
+  $("profileName").placeholder = profile ? "填写连接名称" : "留空自动生成";
   fillGroupOptions(profile?.group || "");
   $("btnProfileDelete").hidden = !profile || Boolean(resumeId);
   $("btnProfileSave").hidden = Boolean(resumeId);
@@ -1905,6 +1915,11 @@ function openConnectionEditor(profile = null, resumeId = null) {
   $("btnConnectionBack").hidden = !!resumeId || !!profile;
   $("btnSessionLabel").textContent = "仅连接，不保存";
   connectionUI.show(!profile && !resumeId ? -1 : 0);
+  // Editing a target can deliberately clear selectedProfile to prevent credential reuse.
+  // Keep the saved identity separate from both the draft name and the credential source.
+  dialog.editedProfile = !resumeId && profile ? {
+    name: profile.name, id: profile.localOnly ? undefined : profile.id, group: profile.group || "", configRevision: connectionUI.configRevision,
+  } : null;
   const missing = profile ? missingSecrets(profile) : [];
   setStatus("connStatus", missing.length ? "请补填「" + missing.join("、") + "」" : "", "info");
   dialog.showModal();
@@ -2134,38 +2149,62 @@ function copyConnection(profile) {
 $("btnProfileSave").onclick = () => saveConnection(false);
 $("btnSaveConnect").onclick = () => $("connectionDialog").dataset.resumeId ? $("btnSession").click() : saveConnection(true);
 async function saveConnection(connect) {
-  if (!validateConnection()) return;
+  const dialog = $("connectionDialog"), original = dialog.editedProfile;
+  const field = $("profileName"), draftName = field.value.trim();
+  const rename = original && draftName !== original.name;
+  if (rename && (!draftName || readProfiles().some(item => item.name === draftName))) {
+    setStatus("connStatus", draftName ? "已存在同名连接，请更换名称" : "请填写连接名称", "err");
+    connectionUI.revealField(field);
+    field.focus();
+    field.select();
+    return;
+  }
+  const group = $("profileGroup").value.trim();
+  const metadataOnly = original?.id && (rename || group !== original.group) && original.configRevision === connectionUI.configRevision;
+  if (!metadataOnly && !validateConnection()) return;
   const button = $("btnProfileSave");
   if (button.disabled) return;
-  button.disabled = $("btnSaveConnect").disabled = $("btnSaveOptions").disabled = true;
+  button.disabled = $("btnSaveConnect").disabled = $("btnSaveOptions").disabled = $("btnProfileDelete").disabled = true;
   const rev = connectionUI.revision;
   try {
     saveToken();
-    const connection = connectionPayload();
-    const name = $("profileName").value.trim() || (connection.engine + "-" + connection.host + "-" + connection.database).replace(/[^A-Za-z0-9._:-]/g, "_").slice(0, 60);
-    if (!state.selectedProfile && state.profiles.some((item) => item.name === name && item.hasSecret) &&
-      !await (window.d4Desktop ?? window).confirm("将用表单中的完整配置覆盖「" + name + "」。未填写的旧凭据不会保留。继续保存？")) return;
-    if (!(await ensureHostFingerprint())) throw new Error("请先确认 SSH 主机指纹");
-    if (rev !== connectionUI.revision) return;
-    setStatus("connStatus", "正在加密保存连接…", "info");
-    const saved = await api("/v1/connections/profiles/" + encodeURIComponent(name), { method: "PUT", body: {
-      ...connectionRequest(), rememberSecret: Boolean(state.account || window.d4Desktop) || $("profileRememberPassword").checked,
-      group: $("profileGroup").value.trim(),
-    } });
-    if (!state.account) removeLegacyProfile(name);
+    let name = draftName;
+    if (!name) {
+      const connection = connectionPayload();
+      name = (connection.engine + "-" + connection.host + "-" + connection.database).replace(/[^A-Za-z0-9._:-]/g, "_").slice(0, 60);
+    }
+    const currentName = original?.id ? original.name : name;
+    const body = { group };
+    if (original?.id) body.edit = { id: original.id, name };
+    if (!metadataOnly) {
+      if (!state.selectedProfile && state.profiles.some(item => item.name === currentName && item.hasSecret) &&
+        !await (window.d4Desktop ?? window).confirm("将用表单中的完整配置覆盖「" + currentName + "」。未填写的旧凭据不会保留。继续保存？")) return;
+      if (!(await ensureHostFingerprint())) throw new Error("请先确认 SSH 主机指纹");
+      if (rev !== connectionUI.revision) return;
+      Object.assign(body, connectionRequest(), { rememberSecret: Boolean(state.account || window.d4Desktop) || $("profileRememberPassword").checked });
+    }
+    setStatus("connStatus", "正在保存连接…", "info");
+    $("connectionRoot").inert = true;
+    const saved = await api("/v1/connections/profiles/" + encodeURIComponent(currentName), { method: metadataOnly ? "PATCH" : "PUT", body });
+    if (saved.profile.name !== name) throw new Error("连接名称未更新，请刷新后重试");
+    if (!state.account) removeLegacyProfile(original?.name || name);
     await Promise.all([initProfiles(), loadHistory()]);
     if (rev !== connectionUI.revision) return;
-    $("profileName").value = name;
-    $("profileName").readOnly = true;
+    field.value = name;
     $("btnProfileDelete").hidden = false;
     if (saved.profile.hasSecret) applyProfile(profileEntry(saved.profile));
     else state.selectedProfile = name;
+    dialog.editedProfile = { name, id: saved.profile.id, group, configRevision: connectionUI.configRevision };
     $("btnConnectionBack").hidden = true;
     $("connectionTitle").textContent = "连接设置";
     setStatus("connStatus", "已保存「" + name + "」", "ok");
+    $("connectionRoot").inert = false;
     if (connect) await startConnection(true);
   } catch (error) { if (rev === connectionUI.revision) setStatus("connStatus", error.message, "err"); }
-  finally { button.disabled = $("btnSaveConnect").disabled = $("btnSaveOptions").disabled = false; }
+  finally {
+    $("connectionRoot").inert = false;
+    button.disabled = $("btnSaveConnect").disabled = $("btnSaveOptions").disabled = $("btnProfileDelete").disabled = false;
+  }
 }
 
 function removeLegacyProfile(name) {
@@ -2249,10 +2288,11 @@ async function renameConnectionGroup(from, to) {
   await initProfiles();
 }
 
-async function deleteSavedConnection(name) {
+async function deleteSavedConnection(name, expectedId) {
   const entry = readProfiles().find((item) => item.name === name);
+  if (expectedId && entry?.id !== expectedId) throw new Error("原连接已更改，请刷新后重试");
   if (!entry || !await (window.d4Desktop ?? window).confirm("删除已保存的连接「" + name + "」？它的会话仍可在侧栏查看。")) return false;
-  if (!entry.localOnly) await api("/v1/connections/profiles/" + encodeURIComponent(name), { method: "DELETE" });
+  if (!entry.localOnly) await api("/v1/connections/profiles/" + encodeURIComponent(name) + "?id=" + encodeURIComponent(entry.id), { method: "DELETE" });
   if (!state.account) removeLegacyProfile(name);
   if (state.selectedProfile === name) state.selectedProfile = null;
   await Promise.all([initProfiles(), loadHistory()]);
@@ -2262,7 +2302,8 @@ async function deleteSavedConnection(name) {
 
 $("btnProfileDelete").onclick = async () => {
   try {
-    if (await deleteSavedConnection($("profileName").value)) $("connectionDialog").close();
+    const dialog = $("connectionDialog");
+    if (dialog.editedProfile && await deleteSavedConnection(dialog.editedProfile.name, dialog.editedProfile.id)) dialog.close();
   } catch (error) { setStatus("connStatus", error.message, "err"); }
 };
 for (const id of ["engine", "host", "port", "user", "sslMode", "sslCa", "sslServerName", "sshHost", "sshPort", "sshUser", "sshFingerprint", "sshAuth"]) {
@@ -2589,10 +2630,13 @@ function setConnectionBadge(session) {
 }
 
 function applySession(session) {
+  const previousModelReady = state.session?.agent?.model_ready;
   state.session = session;
   globalThis.d4Desktop?.workspace?.update(session);
   state.title = session.title || null;
   state.sessionReady = session.status === "ready";
+  if (state.sessionReady && !state.taskId && session.agent?.model_ready !== previousModelReady)
+    $("taskPill").textContent = session.agent?.model_ready === false ? "可查表" : "可提问";
   setConnectionBadge(session);
   renderWelcome();
   $("sessionToolbar").hidden = false;
@@ -2615,7 +2659,7 @@ function applySession(session) {
     ["version", caps.serverVersion || "unknown"],
     ["SQL timeout", caps.queryTimeout ? (caps.queryTimeout.effectiveMs / 1000) + "s (" + caps.queryTimeout.mode + ", " + caps.queryTimeout.source + "; server=" + caps.queryTimeout.server.status + (caps.queryTimeout.clampedBy.length ? "; capped=" + caps.queryTimeout.clampedBy.join(",") : "") + ")" : "—"],
     ["workspace", (caps.workspaceName || "none") + " / " + (caps.workspaceAccess || "")],
-    ["queries", (session.queries ? session.queries.used : 0) + " / " + (session.queries ? session.queries.limit : "—")],
+    ["queries", session.queries?.used ?? 0],
     ["datasets", String(session.datasets ?? 0)],
     ["expires", session.expires_at || "—"],
   ];
@@ -2717,13 +2761,17 @@ $("btnRefresh").onclick = async () => {
     applySession(session);
     void loadHistory();
   } catch (error) {
-    if (state.sessionId === id && !pendingSessionId) setAnalysisStatus(error.message, true);
+    if (state.sessionId === id && !pendingSessionId) {
+      setAnalysisStatus(error.message, true);
+      void workbench.refreshContext();
+    }
   }
 };
 
 $("btnClose").onclick = async () => {
   const id = state.sessionId;
   if (!id) return;
+  // Desktop disconnects keep SQL drafts in their own tabs. The workspace closes only the connection.
   const button = $("btnClose");
   button.disabled = true;
   try {
@@ -2847,10 +2895,11 @@ $("messages").addEventListener("click", async (event) => {
     const heading = block.closest("table")?.tHead?.rows[0]?.cells[block.cellIndex];
     if (heading) excerpt = heading.textContent.trim() + " · " + excerpt;
   }
-  await openRef(button.dataset.valueRef, excerpt);
+  await openRef(button.dataset.valueRef, excerpt, "", button);
 });
 
-async function openRef(ref, excerpt = "", businessLabel = "") {
+async function openRef(ref, excerpt = "", businessLabel = "", trigger) {
+  const origin = trigger?.getBoundingClientRect();
   // On a folded rail the citation both answers in a dialog and reopens the evidence beside it.
   const restoreRail = layout.classList.contains("context-collapsed") && innerWidth >= 1002 && innerWidth < 1280;
   const transcript = $("messages");
@@ -2859,6 +2908,8 @@ async function openRef(ref, excerpt = "", businessLabel = "") {
   workbench.revealEvidence?.();
   const dialog = document.createElement("dialog");
   dialog.className = "object-dialog value-dialog";
+  if (origin) dialog.style.setProperty("--citation-origin", (origin.left < innerWidth / 2 ? "22%" : "78%") +
+    (origin.top < innerHeight / 2 ? " 20%" : " 80%"));
   if (restoreRail) dialog.addEventListener("close", () => {
     if (innerWidth >= 1002 && innerWidth < 1280) {
       workbench.restoreCollapsedContext();
@@ -2927,7 +2978,12 @@ async function openRef(ref, excerpt = "", businessLabel = "") {
         grid.tabIndex = 0;
         grid.setAttribute("role", "region");
         grid.setAttribute("aria-label", "来源数据行，可用左右方向键滚动");
-        const table = artifactTable({ data: { columns: resolved.columns, rows: [resolved.row] } });
+        const fields = workbench.resultInfo(ref.split("#")[0])?.fields;
+        const columns = resolved.columns.map(column => {
+          const label = resultColumnLabel(column, fields);
+          return label === column.name ? column : { ...column, name: label + "（" + column.name + "）" };
+        });
+        const table = artifactTable({ data: { columns, rows: [resolved.row] } });
         grid.append(table);
         rowWrap.append(rowTitle, grid);
         content.append(rowWrap);
@@ -2943,7 +2999,10 @@ async function openRef(ref, excerpt = "", businessLabel = "") {
           rowTitle.textContent += " · 第 " + (index + 1) + " 列";
           grid.setAttribute("aria-label", rowTitle.textContent + "，" + heading.textContent + "，左右方向键滚动");
           const cell = target.getBoundingClientRect();
-          grid.scrollLeft = cell.left - grid.getBoundingClientRect().left - Math.max(0, (grid.clientWidth - cell.width) / 2);
+          const bounds = grid.getBoundingClientRect();
+          // The entry transition scales screen coordinates, but scrollLeft is in layout pixels.
+          const scale = grid.offsetWidth ? bounds.width / grid.offsetWidth || 1 : 1;
+          grid.scrollLeft = (cell.left - bounds.left) / scale - Math.max(0, (grid.clientWidth - cell.width / scale) / 2);
         }
       }
 
@@ -2957,6 +3016,8 @@ async function openRef(ref, excerpt = "", businessLabel = "") {
         ? "\n文件名 " + source.upload.filename + "\n工作表 " + source.upload.sheet + "\n导入时间 " + (source.executed_at || "未知")
         : "\n执行时间 " + (source.executed_at || "未知") + "\n\n" + (source.sql || "（此数值来自图表快照，没有单独的 SQL）"));
       details.append(summary, pre);
+      if (source.sql && !source.upload)
+        sqlPreview(details, pre, source.sql, state.session?.engine === "postgres", pre.textContent.slice(0, -source.sql.length));
       content.append(details);
     } catch (error) {
       const missing = error.status === 404 || ["RESULT_NOT_FOUND", "ARTIFACT_NOT_FOUND", "NOT_FOUND", "INVALID_INPUT"].includes(error.code);
@@ -2975,7 +3036,7 @@ async function openRef(ref, excerpt = "", businessLabel = "") {
 
 /** Minimal but practical markdown: fences, headings, tables, lists, bold/inline code, rules. */
 function renderMarkdown(text, options = {}) {
-  const citationNumbers = new Map();
+  const citationNumbers = options.citations ?? new Map();
   const inline = value => renderInline(value, citationNumbers);
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const parts = [], prose = [];
@@ -2989,7 +3050,7 @@ function renderMarkdown(text, options = {}) {
     const close = new RegExp("^ {0,3}" + open[1][0] + "{" + open[1].length + ",}\\s*$");
     i++;
     for (; i < lines.length && !close.test(lines[i]); i++) code.push(lines[i]);
-    if (lang.toLowerCase() !== "d4t4-view")
+    if (!["d4t4-view","d4-iui","iui","d4-ui","d4-html","d4t4-ui","intelligent-ui"].includes(lang.toLowerCase()))
       parts.push(renderFence(lang, code.join("\n") + (i < lines.length && code.length ? "\n" : ""), options.streaming && i === lines.length));
   }
   flush();
@@ -3120,24 +3181,6 @@ function recoverReview(task, mode) {
   void sendAnalysis(goal, { mode, task });
 }
 
-function confirmVisualPlan(host, question, taskId) {
-  const current = () => state.taskId === taskId && state.pendingQuestion === question.id && !pendingSessionId;
-  return visualPlanCard(host, question, {
-    async submit(visualization) {
-      if (!current()) throw new Error("请检查当前会话。");
-      const { task } = await api("/v1/tasks/" + encodeURIComponent(taskId) + "/answer", {
-        method: "POST", body: { question_id: question.id, visualization },
-      });
-      if (!task.visual_plan) throw new Error("未收到方案确认，请重试。");
-      handleClarificationAnswer({ question_id: question.id }, taskId);
-    },
-    async cancel() {
-      if (!current()) throw new Error("请检查当前会话。");
-      await cancelCurrentTask();
-    },
-  });
-}
-
 async function sendAnalysis(goal, recovery) {
   const id = state.sessionId;
   if (!goal || !id || pendingSessionId || submittingTask || (recovery ? composer.busy() : $("btnSend").disabled)) return;
@@ -3148,10 +3191,27 @@ async function sendAnalysis(goal, recovery) {
     return;
   }
   if (!state.sessionReady || state.taskId) return;
-  const taskContext = recovery ? { reply_to: recovery.task.id, recovery: recovery.mode } : composerContext.request();
+  let taskContext = recovery ? { reply_to: recovery.task.id, recovery: recovery.mode } : composerContext.request();
   const files = recovery ? [] : attachments.files;
-  if (taskContext?.visualization?.result_id && files.length)
-    return setAnalysisStatus("使用已选结果时，请先移除新附件。", true);
+  // An explicit reference to the last selection is enough. Do not carry inputs into unrelated turns.
+  const recent = state.turns?.at(-1);
+  if (recent && !recovery && !files.length && !taskContext?.reply_to && !taskContext?.visualization && !taskContext?.tables
+      && /(?:我刚才|我刚|刚才|当前|现在|刚刚|这个|上面).{0,7}(?:选中|选的|选择的|选区|选项|参数|滑块|筛选条件|模拟值)|(?:current|selected|these) (?:inputs|parameters|selection|filters)/i.test(goal)
+      && !/(?:忽略|不用|不要|重置|清空|不按|取消|ignore|disregard)/i.test(goal)) {
+    const live = Array.from($("messages").querySelectorAll("d4-analysis[data-live]"))
+      .find(el=>el.surfaceState?.id === "ui_" + recent.id)?.surfaceState?.live;
+    if (live?.published && live.actions.followUp && Object.keys(live.confirmed).length) {
+      submittingTask = true;
+      composer.setSubmitting(true);
+      try {
+        if (!await live.flush()) return setAnalysisStatus("选择尚未保存，请检查视图后再追问。", true);
+        if (id !== state.sessionId || pendingSessionId || state.taskId || live.disposed) return;
+        const selected = live.selection();
+        composerContext.setQuote(recent.id, viewSummary(selected,recent.goal), selected.revision);
+        taskContext = composerContext.request();
+      } finally { submittingTask = false; composer.setSubmitting(false); }
+    }
+  }
   const owner = state.account?.username;
   const selections = recovery ? { quote: { text: recovery.task.answer } } : composerContext.take();
   submittingTask = true;
@@ -3175,6 +3235,7 @@ async function sendAnalysis(goal, recovery) {
   let accepted = false;
   state.activity.root.hidden = true;
   $("taskId").textContent = $("turnInfo").textContent = $("taskActivity").textContent = "";
+  $("taskPill").className = "pill running";
   $("taskPill").textContent = "正在提交…";
   $("btnSend").disabled = true;
   $("btnCancel").disabled = false;
@@ -3199,6 +3260,11 @@ async function sendAnalysis(goal, recovery) {
     canvases.track(state.taskId);
     state.taskMeta = data.task;
     state.progress.bind(data.task);
+    const card = $("composerCard");
+    if (card && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      card.dataset.sent = data.task.id;
+      setTimeout(() => { if (card.dataset.sent === data.task.id) delete card.dataset.sent; }, 1000);
+    }
     state.activity.root.hidden = false;
     state.activity.root.dataset.taskId = data.task.id;
     state.assistantEl.closest(".msg").dataset.taskId = data.task.id;
@@ -3219,6 +3285,7 @@ async function sendAnalysis(goal, recovery) {
     if (!accepted) state.progress?.failSubmission();
     const reason = rejected ? "任务未提交：" : "任务提交未确认：";
     state.assistantEl.append(statusNote(accepted ? "任务已创建，请重新打开会话查看进度。" : reason + (error.message || error), "error"));
+    $("taskPill").className = accepted ? "pill" : "pill failed";
     $("taskPill").textContent = accepted ? "已提交" : "提交失败";
     latestTurn.finish(accepted ? "查看已提交任务" : "提交失败，查看原因");
   } finally {
@@ -3253,10 +3320,16 @@ function streamTask(taskId) {
     onConnection: (status) => {
       if (state.streamAbort !== controller || state.finishedTaskId === taskId) return;
       state.progress?.connection(status);
-      $("taskPill").textContent = status === "reconnecting" ? "进度恢复中…" : state.pendingQuestion ? "等待回答" : "正在分析…";
+      if (state.session?.cancelling_task_id === taskId) {
+        $("taskPill").textContent = "正在取消…";
+        return;
+      }
+      $("taskPill").className = status === "reconnecting" || state.pendingQuestion ? "pill waiting" : "pill running";
+      $("taskPill").textContent = status === "reconnecting" ? "进度恢复中…" : state.pendingQuestion ? "等待回答" : state.progress?.runningLabel || "正在分析…";
     },
   }).catch((error) => {
     if (controller.signal.aborted || state.streamAbort !== controller) return;
+    $("taskPill").className = "pill waiting";
     $("taskPill").textContent = "进度不可用，可尝试恢复";
     state.progress?.connection("unavailable");
     // A transport/auth problem is not a terminal analysis event. Keep the task and
@@ -3403,22 +3476,25 @@ function clarificationCard(host, question, taskId) {
 
 function showClarification(question, taskId) {
   if (taskId !== state.taskId || !question.id || question.answer) return;
+  // A restored task first shows its latest snapshot, then replays the stream from the beginning.
+  if (state.taskMeta?.clarifications?.some(q => q.id === question.id && q.answer)) return;
   const previous = state.clarificationCards.get(question.id);
-  if (previous) return;
-  const follow = isNearBottom();
-  ensureAssistant();
-  closeSegment();
-  state.trailingText = false;
-  state.pendingQuestion = question.id;
-  const prompt = question.visualization
-    ? confirmVisualPlan(state.assistantEl, question, taskId)
-    : clarificationCard(state.assistantEl, question, taskId);
-  const process = state.assistantEl.querySelector(".task-process");
-  if (process && prompt.element) process.before(prompt.element);
-  state.clarificationCards.set(question.id, prompt);
+  if (previous && state.pendingQuestion !== question.id) return;
+  const follow = !previous && isNearBottom();
+  let prompt, process;
+  if (!previous) {
+    ensureAssistant();
+    closeSegment();
+    state.trailingText = false;
+    state.pendingQuestion = question.id;
+    prompt = clarificationCard(state.assistantEl, question, taskId);
+    process = state.assistantEl.querySelector(".task-process");
+    if (process && prompt.element) process.before(prompt.element);
+    state.clarificationCards.set(question.id, prompt);
+  }
+  $("taskPill").className = "pill waiting";
   $("taskPill").textContent = "等待回答";
-  $("taskActivity").textContent = question.visualization ? "请确认可视化口径和图表"
-    : question.options?.length ? "选择一项继续分析" : "点击「输入回答」补充信息";
+  $("taskActivity").textContent = question.options?.length ? "选择一项继续分析" : "点击「输入回答」补充信息";
   delete $("taskActivity").dataset.since;
   composer.update();
   if (follow) {
@@ -3436,6 +3512,7 @@ function handleClarificationAnswer(data, taskId) {
   if (state.pendingQuestion !== data.question_id) return;
   state.pendingQuestion = state.clarificationInput = state.clarificationSending = null;
   state.progress?.snapshot({ status: "queued" });
+  $("taskPill").className = "pill running";
   $("taskPill").textContent = "正在分析…";
   $("taskActivity").textContent = "";
   composer.update();
@@ -3450,11 +3527,12 @@ function showAnswer(source, status = "succeeded", error, finalized = false) {
   ensureAssistant();
   if (!state.answerNode) state.answerNode = document.createElement("div");
   const saveSql = workbench.saveSqlEvidence && sqlEvidenceAction(state.sessionId, state.taskId, state.taskMeta?.goal);
-  renderAnswer(state.answerNode, source, { renderMarkdown, renderView: finalized ? renderAnswerView : undefined,
+  renderAnswer(state.answerNode, source, { renderMarkdown,
     status, error, saveSql: saveSql && (sql => saveSql({ sql })) });
   // Answer precedes the collapsed technical history, while the status stays above it.
   state.assistantEl.insertBefore(state.answerNode, state.assistantEl.querySelector("d4-analysis") ?? state.activity.root);
   composer.setSource(state.assistantEl, splitAnswerEvidence(source).copy);
+  state.assistantEl.querySelector("d4-analysis")?.surfaceState?.live?.reflow?.();
 }
 
 function updateModelContext(data, compacting) {
@@ -3479,8 +3557,13 @@ function handleEvent(event) {
     "dataset_ready", "artifact_ready", "ui_message", "ui_ready", "ui_error"].includes(event.type)) ensureAssistant();
   state.activity?.observe(event);
   state.progress?.observe(event);
+  if (["tool_started", "tool_finished", "retry", "answer_ready"].includes(event.type) &&
+      state.progress?.runningLabel && !state.pendingQuestion && state.session?.cancelling_task_id !== state.taskId) {
+    $("taskPill").textContent = state.progress.runningLabel;
+  }
   switch (event.type) {
     case "task_started":
+      if (state.pendingQuestion) break;
       $("taskPill").className = "pill running";
       $("taskPill").textContent = data.phase === "intent_confirmation" ? "理解需求…" : "正在分析…";
       break;
@@ -3504,8 +3587,8 @@ function handleEvent(event) {
     case "reasoning_delta":
       break;
     case "tool_started": {
-      workbench.toolEvent("tool_started", data);
-      $("taskActivity").textContent = "";
+      workbench.toolEvent("tool_started", data, event.task_id || state.taskId);
+      if (!state.pendingQuestion) $("taskActivity").textContent = "";
       ensureAssistant();
       closeSegment();
       state.trailingText = false;
@@ -3513,21 +3596,14 @@ function handleEvent(event) {
       break;
     }
     case "tool_finished": {
-      workbench.toolEvent("tool_finished", data);
-      $("taskActivity").textContent = "";
-      if (data.details?.budget) workbench.updateBudget(data.details.budget);
+      workbench.toolEvent("tool_finished", data, event.task_id || state.taskId);
+      if (!state.pendingQuestion) $("taskActivity").textContent = "";
       ensureAssistant();
       renderProcessEvent(event, state.activity.body);
-      const chartId = data.details?.chart_id;
-      // Keep intermediate charts out of the main answer until a completed response is ready.
-      if (chartId && !data.is_error) state.taskMeta = { ...state.taskMeta, artifacts: [...new Set([...(state.taskMeta?.artifacts || []), chartId])] };
       break;
     }
     case "dataset_ready":
     case "artifact_ready":
-      // Committed data and saved charts are discoverable in the evidence rail while the task runs.
-      // A chart still joins the answer only when the answer is ready, so an unreviewed title never
-      // appears as a finished finding.
       scheduleContextRefresh();
       break;
     case "ui_message":
@@ -3538,7 +3614,8 @@ function handleEvent(event) {
       break;
     case "ui_ready":
       if (data.surface_id === "ui_" + state.taskId) {
-        void showPresentation(state.assistantEl, { id: state.taskId, surface_id: data.surface_id, status: "succeeded" });
+        void showPresentation(state.assistantEl, { id: state.taskId, surface_id: data.surface_id,
+          ...(data.partial_tables ? { status: "incomplete", error: { code: "TABLE_PARTIAL" } } : { status: "succeeded" }) });
       }
       break;
     case "ui_error":
@@ -3547,7 +3624,8 @@ function handleEvent(event) {
     case "answer_ready": {
       const follow = isNearBottom();
       closeSegment();
-      if (state.trailingText && state.lastSegmentText.trim() === String(data.answer || "").trim()) state.lastTextNode?.remove();
+      if (state.trailingText && (state.lastSegmentText.trim() === String(data.answer || "").trim()
+          || data.inline_ui && String(data.answer || "").startsWith(state.lastSegmentText.trim()))) state.lastTextNode?.remove();
       showAnswer(data.answer);
       if (follow) $("messages").scrollTop = $("messages").scrollHeight;
       break;
@@ -3563,12 +3641,13 @@ function handleEvent(event) {
       break;
     case "task_finished": {
       const turn = state.turns?.find(item => item.id === (event.task_id || state.taskId));
-      if (turn) turn.status = data.status;
+      if (turn) Object.assign(turn, { status: data.status, answer: data.answer, analysis_review: data.analysis_review });
+      updateTaskIndicator(state.sessionId, event.task_id || state.taskId, "finished");
+      clearTimeout(contextRefresh);
       updateModelContext(data, false);
       if (data.usage) workbench.updateUsage(data.usage);
       $("taskActivity").textContent = "";
       delete $("taskActivity").dataset.since;
-      void workbench.refreshContext();
       ensureAssistant();
       closeSegment();
       for (const card of state.clarificationCards.values()) card.finish();
@@ -3588,7 +3667,7 @@ function handleEvent(event) {
       });
       if (!data.surface_id) clearPresentation(state.assistantEl);
       const task = { ...state.taskMeta, ...data, surface_id: data.surface_id, id: event.task_id || state.taskId };
-      answerFigures(state.assistantEl, task, { showPresentation, renderArtifactInto, renderBusinessReport, draftCanvas,
+      answerFigures(state.assistantEl, task, { showPresentation,
         load: (parent, label, render) => {
           const slot = document.createElement("div");
           parent.append(slot);
@@ -3598,6 +3677,7 @@ function handleEvent(event) {
       diagrams.attachTask(state.assistantEl, task);
       if (data.error) state.assistantEl.appendChild(taskErrorNote(data.error, { ...state.taskMeta, ...data,
         session_id: state.sessionId, id: event.task_id || state.taskId }));
+      workbench.toolEvent("task_finished", data, event.task_id || state.taskId);
       state.activity.finish(data, { answerOutside: Boolean(trailingAnswer) });
       state.finishedTaskId = event.task_id || state.taskId;
       state.taskId = null;
@@ -3605,10 +3685,10 @@ function handleEvent(event) {
       composer.update();
       const status = data.status || "finished";
       $("taskPill").className = "pill " + status;
-      $("taskPill").textContent = ({ succeeded: "分析完成", failed: "分析失败", cancelled: "已取消", incomplete: "分析未完成" })[status] || status;
+      $("taskPill").textContent = taskStatusLabel(status, data.error, !!finalAnswer);
       latestTurn.finish(data.error ? $("taskPill").textContent + "，查看原因" : "查看最新回答");
       $("btnCancel").disabled = true;
-      $("btnRefresh").click();
+      if (!pendingSessionId) $("btnRefresh").click();
       break;
     }
     case "retry":
@@ -3648,7 +3728,9 @@ function statusNote(text, tone) {
 function taskErrorNote(error, task) {
   const box = document.createElement("div");
   box.className = "task-error" + (["evidence", "interrupted"].includes(error.category) ? " warn" : "");
-  box.setAttribute("role", "alert");
+  const viewOnly = error.code === "VIEW_INCOMPLETE" && task?.answer;
+  if (viewOnly) box.classList.add("view-only");
+  box.setAttribute("role", viewOnly ? "status" : "alert");
   const title = document.createElement("div");
   title.className = "task-error-title";
   title.textContent = error.title || "分析没有顺利完成";
@@ -3711,7 +3793,7 @@ function renderSegment(node, text, streaming) {
   });
 }
 
-/** Finalize the active text segment without touching tool/chart DOM. */
+/** Finalize the active text segment without touching tool or answer DOM. */
 function closeSegment() {
   cancelStreamRender();
   if (state.textNode) state.textNode.classList.remove("is-streaming");
@@ -3731,6 +3813,15 @@ function ensureAssistant() {
     const host = state.assistantEl;
     state.progress = createTaskProgress(host, {
       task: { ...state.taskMeta, id: state.taskId, status: state.taskMeta?.status || "running" },
+      mountSteps: createTaskSteps,
+      inspect: (callId) => {
+        const target = [...host.querySelectorAll(".tool[data-call]")].find(node => node.dataset.call === callId);
+        if (!target) return;
+        target.closest(".task-process").open = true;
+        setToolOpen(target, true);
+        target.querySelector(".tool-head").focus({ preventScroll: true });
+        target.scrollIntoView({ block: "nearest" });
+      },
       onCancel: () => state.assistantEl === host ? cancelCurrentTask() : undefined,
       onRetry: () => { if (state.assistantEl === host && state.taskId) streamTask(state.taskId); },
     });
@@ -3750,11 +3841,6 @@ function ensureAssistantText() {
   return state.textNode;
 }
 
-/**
- * Charts are rendered from the artifact's *stored* ECharts option, never from raw numbers in the page.
- * That is what keeps the picture in the console, the downloaded SVG and any later snapshot identical,
- * and it means clicking "switch to line" needs no model round trip (the alternate option is stored).
- */
 async function openResult(resultId, options) {
   return exploreResult(resultId, options);
 }
@@ -3788,14 +3874,50 @@ function cellToString(cell) {
 
 $("btnDrawerClose").onclick = () => $("drawer").classList.remove("open");
 
-async function cancelCurrentTask() {
-  const taskId = state.taskId;
-  if (!taskId) return;
-  const result = await api("/v1/tasks/" + taskId + "/cancel", { method: "POST" });
-  if (state.taskId === taskId && ["succeeded", "failed", "cancelled", "incomplete"].includes(result.task?.status)) {
-    handleEvent({ task_id: taskId, type: "task_finished", data: result.task });
+// Only the matching task owns its indicator. Ignore old list responses and
+// leave a newer task intact if the user switched sessions during cancellation.
+function updateTaskIndicator(sessionId, taskId, phase) {
+  historyListVersion++;
+  const row = state.sessions.find(s => s.session_id === sessionId);
+  for (const item of [row, state.session]) {
+    if (!item || item.session_id !== sessionId || (item.current_task_id && item.current_task_id !== taskId)) continue;
+    item.current_task_id = phase === "finished" ? null : taskId;
+    item.cancelling_task_id = phase === "stopping" ? taskId : null;
   }
-  if (!result.cancelled && !["succeeded", "failed", "cancelled", "incomplete"].includes(result.task?.status)) throw new Error("取消未被服务端接受");
+  renderAssets();
+}
+
+const checkingTasks = new Set();
+async function reconcileTask(taskId) {
+  if (checkingTasks.has(taskId)) return;
+  checkingTasks.add(taskId);
+  try {
+    const { task } = await api("/v1/tasks/" + encodeURIComponent(taskId), { signal: AbortSignal.timeout(8000) });
+    if (task.id === taskId && isTerminal(task.status) && state.taskId === taskId)
+      handleEvent({ task_id: taskId, type: "task_finished", data: task });
+  } catch { /* A failed status check cannot establish successful cancellation. */ }
+  finally { checkingTasks.delete(taskId); }
+}
+
+async function cancelCurrentTask() {
+  const taskId = state.taskId, sessionId = state.sessionId;
+  if (!taskId) return;
+  updateTaskIndicator(sessionId, taskId, "stopping");
+  $("taskPill").textContent = "正在取消…";
+  try {
+    const result = await api("/v1/tasks/" + taskId + "/cancel", { method: "POST" });
+    if (isTerminal(result.task?.status)) {
+      if (state.taskId === taskId) handleEvent({ task_id: taskId, type: "task_finished", data: result.task });
+      else updateTaskIndicator(sessionId, taskId, "finished");
+    } else if (!result.cancelled) throw new Error("取消未被服务端接受");
+    else setTimeout(() => { if (state.taskId === taskId) void reconcileTask(taskId); }, 500);
+  } catch (error) {
+    if (state.taskId !== taskId) return;
+    updateTaskIndicator(sessionId, taskId, "running");
+    $("taskPill").textContent = "取消未确认";
+    void reconcileTask(taskId);
+    throw error;
+  }
 }
 $("btnCancel").onclick = async () => {
   try { await cancelCurrentTask(); }
@@ -3823,7 +3945,7 @@ $("btnSteer").onclick = async () => {
 // The header badge was dropped with the modern shell; writing to it (or to any stale id) used to
 // throw "Cannot set properties of null" and mask the real panel status. Keep a liveness probe only.
 const viewEvents = api("/healthz").then(h => {
-  state.visualizationEnabled = Boolean(h.features?.presentation);
+  state.visualizationEnabled = Boolean(h.features?.intelligent_ui);
   composer.update();
   if (h.features?.canvases) canvases.enable();
   return Boolean(h.features?.ui_events);
@@ -4295,6 +4417,7 @@ async function loadHistory() {
   try {
     const { sessions } = await api("/v1/sessions");
     if (version !== historyListVersion) return;
+    trackBackgroundTasks(sessions);
     state.sessions = sessions;
     state.historyError = "";
   } catch (error) {
@@ -4311,6 +4434,8 @@ function setAnalysisStatus(text, error = false) {
 }
 
 function clearTranscript() {
+  $("composerCard")?.removeAttribute("data-sent");
+  clearTimeout(contextRefresh);
   state.historyFigures?.dispose();
   state.historyFigures = null;
   latestTurn.reset();
@@ -4396,13 +4521,16 @@ function showSession(session, tasks) {
   pendingSessionId = null;
   clearTranscript();
   state.sessionId = session.session_id;
-  state.turns = tasks.map(({ id, goal, status }) => ({ id, goal, status }));
+  // Session and task snapshots arrive independently; a terminal task wins.
+  if (session.current_task_id && tasks.some(t => t.id === session.current_task_id && isTerminal(t.status)))
+    session = { ...session, current_task_id: null, cancelling_task_id: null };
+  state.turns = tasks.map(({ id, goal, status, answer, analysis_review }) => ({ id, goal, status, answer, analysis_review }));
   state.hasConversation = tasks.length > 0 || Boolean(session.current_task_id);
   const answers = new Map(tasks.map(task => [task.id, task.answer]));
   let latestAnswer;
   function deferFigure(...args) {
     state.historyFigures ??= createHistoryFigures($("messages"), () => {
-      if (!session.current_task_id && !state.taskId) requestAnimationFrame(settlePosition);
+      if (!session.current_task_id && !state.taskId) requestAnimationFrame(() => settlePosition());
     });
     state.historyFigures.add(...args);
   }
@@ -4427,7 +4555,7 @@ function showSession(session, tasks) {
     }
     if (task.answer) {
       const answer = document.createElement("div");
-      renderAnswer(answer, task.answer, { renderMarkdown, renderView: renderAnswerView,
+      renderAnswer(answer, task.answer, { renderMarkdown,
         status: task.status || "succeeded", error: task.error, saveSql: sql => evidence({ sql }) });
       body.insertBefore(answer, body.firstChild);
     }
@@ -4437,7 +4565,7 @@ function showSession(session, tasks) {
       plan: task.analysis_plan, review: task.analysis_review,
       files: task.calculation_files, download: task.calculation_files?.length && calculationDownload(session.session_id),
     });
-    answerFigures(body, task, { load: deferFigure, showPresentation, renderArtifactInto, renderBusinessReport, draftCanvas });
+    answerFigures(body, task, { load: deferFigure, showPresentation });
     diagrams.attachTask(body, task);
     if (task.error) body.append(taskErrorNote(task.error, task));
   }
@@ -4447,10 +4575,11 @@ function showSession(session, tasks) {
   const lastTask = tasks.at(-1);
   $("taskId").textContent = lastTask?.id || "";
   $("turnInfo").textContent = lastTask?.turns ? "共 " + lastTask.turns + " 轮" : "";
-  $("taskPill").textContent = session.status === "ready" ? "可提问" : $("connBadgeCompact").textContent;
+  $("taskPill").textContent = session.status === "ready"
+    ? (session.agent?.model_ready === false ? "可查表" : "可提问") : $("connBadgeCompact").textContent;
   if (state.taskId) {
     const current = tasks.find((task) => task.id === state.taskId);
-    state.taskMeta = current || { id: state.taskId };
+    state.taskMeta = { ...(current || { id: state.taskId }), restored: true };
     if (current) {
       showUserTurn(current);
       ensureAssistant();
@@ -4493,23 +4622,28 @@ function clearSessionFailure() {
 async function openSession(id) {
   if (state.failedSession) clearSessionFailure();
   const version = ++sessionViewVersion;
+  state.openRequest?.abort();
+  const controller = state.openRequest = new AbortController();
   pendingSessionId = id;
   if (setMobilePanel()) $("chatTitle").focus({ preventScroll: true });
   composer.update();
   setAnalysisStatus("正在载入会话…");
-  // 清除未读标记
-  state.unreadSessions.delete(id);
   try {
     const [{ session }, { tasks }] = await Promise.all([
-      api("/v1/sessions/" + id), api("/v1/sessions/" + id + "/tasks"),
+      api("/v1/sessions/" + id, { signal: controller.signal }),
+      api("/v1/sessions/" + id + "/tasks", { signal: controller.signal }),
     ]);
     if (version !== sessionViewVersion) return;
+    state.openRequest = null;
     showSession(session, tasks);
+    state.unreadSessions.delete(id);
     const latest = $("messages").querySelectorAll(".msg.assistant");
     if (latest.length) latest[latest.length - 1].focus({ preventScroll: true });
     else $("goal").focus({ preventScroll: true });
   } catch (error) {
     if (version !== sessionViewVersion) return;
+    controller.abort();
+    state.openRequest = null;
     pendingSessionId = null;
     state.failedSession = id;
     const target = state.sessions.find(s => s.session_id === id);

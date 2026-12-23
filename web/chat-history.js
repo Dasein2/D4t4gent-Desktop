@@ -22,7 +22,7 @@ export function followLatest(messages, jump) {
   const atEnd = () => messages.scrollHeight - messages.clientHeight - messages.scrollTop < 4;
   function show(onResize = false) {
     if (!current?.isConnected) return;
-    const prompt = !finished && current.querySelector(".ask-card, .visual-plan");
+    const prompt = !finished && current.querySelector(".ask-card");
     // Keep the question visible on short screens. Expanding fields must not move a focused control.
     if (onResize && prompt && prompt === activePrompt && prompt.contains?.(prompt.ownerDocument?.activeElement)) return;
     activePrompt = prompt;
@@ -100,7 +100,48 @@ export function initChatHistory(messages) {
   mark.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z"/></svg>';
   let stops = [], tops = [], active = -1, shown = -1, frame, dirty = true, closeTimer;
   const bookmarks = new WeakSet();
+  // Read one tick per frame and scale its ink only. Targets stay fixed when crossing a boundary.
+  const hoverMotion = matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
+  let magnifyFrame, pointerY;
+  const nearby = new Set();
+  function clearLens() {
+    if (magnifyFrame !== undefined) cancelAnimationFrame(magnifyFrame);
+    magnifyFrame = undefined;
+    for (const i of nearby) stops[i].button.style.removeProperty("--turn-zoom");
+    nearby.clear();
+    rail.removeAttribute("data-lens");
+  }
+  function magnify() {
+    magnifyFrame = undefined;
+    const rect = stops[shown]?.button.getBoundingClientRect();
+    if (!rect?.height || !hoverMotion.matches) return clearLens();
+    const position = shown + (pointerY - rect.top) / rect.height - 0.5;
+    const center = Math.round(position);
+    for (const i of nearby) {
+      if (Math.abs(i - position) < 2) continue;
+      stops[i].button.style.removeProperty("--turn-zoom");
+      nearby.delete(i);
+    }
+    if (!rail.hasAttribute("data-lens")) rail.setAttribute("data-lens", "");
+    for (let i = center - 2; i <= center + 2; ++i) {
+      const button = stops[i]?.button;
+      const distance = Math.abs(i - position);
+      if (!button || distance >= 2) continue;
+      const zoom = 1 + 1.1 * (1 + Math.cos(distance * Math.PI / 2));
+      button.style.setProperty("--turn-zoom", zoom.toFixed(3));
+      nearby.add(i);
+    }
+  }
+  rail.addEventListener("pointermove", event => {
+    if (!hoverMotion.matches || event.pointerType === "touch" || event.target !== stops[shown]?.button) return clearLens();
+    pointerY = event.clientY;
+    magnifyFrame ??= requestAnimationFrame(magnify);
+  }, { passive: true });
+  rail.addEventListener("pointerleave", clearLens);
+  rail.addEventListener("keydown", clearLens);
+  hoverMotion.addEventListener("change", clearLens);
   function hide() {
+    clearLens();
     clearTimeout(closeTimer);
     shown = -1;
     card.hidden = true;
@@ -129,12 +170,15 @@ export function initChatHistory(messages) {
     const partial = body?.querySelector(".answer-partial");
     const prose = body?.querySelector(".answer-prose");
     const summary = prose?.innerText || body?.querySelector(".task-error-title")?.textContent;
-    answer.textContent = (partial ? "未核实 · " : "") + (previewText(summary) || (body?.querySelector(".is-streaming") || messages.classList.contains("task-running") && !reply?.nextElementSibling ? "正在分析…" : "跳转到这条问题"));
+    const status = partial?.textContent?.split(" · ")[0];
+    answer.textContent = (status ? status + " · " : "") + (previewText(summary) || (body?.querySelector(".is-streaming") || messages.classList.contains("task-running") && !reply?.nextElementSibling ? "正在分析…" : "跳转到这条问题"));
     jump.setAttribute("aria-label", "跳转到第 " + (i + 1) + " 条问题");
     pinState();
     card.hidden = false;
     const center = button.getBoundingClientRect().top + button.offsetHeight / 2 - root.getBoundingClientRect().top;
-    card.style.top = Math.max(0, Math.min(center - card.offsetHeight / 2, root.clientHeight - card.offsetHeight)) + "px";
+    const top = Math.max(0, Math.min(center - card.offsetHeight / 2, root.clientHeight - card.offsetHeight));
+    card.style.top = top + "px";
+    card.style.transformOrigin = "left " + Math.max(0, Math.min(center - top, card.offsetHeight)) + "px";
   }
   function go(i) {
     if (!stops[i]) return;

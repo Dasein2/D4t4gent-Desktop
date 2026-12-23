@@ -219,12 +219,53 @@ try {
   await main.locator(".db-subtools .db-btn").last().click();
   await main.locator(".db-menu button").first().click();
   await main.waitForFunction(() => window.qaDownloads.includes("d4-export-saved"));
+  await main.locator("#dToast").getByRole("button", { name: "打开文件夹" }).waitFor();
   const files = readdirSync(dir, { recursive: true }).filter((x) => x.endsWith(".csv"));
   assert.equal(files.length, 1);
   const body = readFileSync(join(dir, files[0]), "utf8");
   assert(body.includes("9007199254740993"));
   assert.equal(body.split("\r\n").length, 101);
   console.log("native CSV exact raw values and row count passed");
+
+  // Exercise the result modal in a real WebView2. Only the saved result is synthetic.
+  const result = "res_abcdef123456";
+  await main.route("**/v1/results/" + result + "/data.csv", route =>
+    route.fulfill({ contentType: "text/csv", body: "id\n1\n" }));
+  await main.evaluate(async id => {
+    const { createExplorer } = await import("/explore.js");
+    const { createEvidenceFiles } = await import("/answer-surface.js");
+    const { downloadFile } = createEvidenceFiles({ state: {}, authHeaders: window.d4Desktop.headers });
+    await createExplorer({
+      api: async () => ({ id, sql: "SELECT 1 AS id", offset: 0, rowCount: 1, truncated: "none",
+        columns: [{ name: "id", type: "int" }], rows: [[1]], createdAt: new Date().toISOString() }),
+      copyText: async text => { window.qaCopied = text; },
+      downloadFile,
+    })(id);
+  }, result);
+  const modal = main.locator("dialog.explorer[open]");
+  const idSort = modal.locator(".column-sort");
+  assert.equal(await idSort.innerText(), "标识");
+  await idSort.press("Enter");
+  await modal.locator('th[aria-sort="ascending"]').waitFor();
+  await idSort.press("Space");
+  await modal.locator('th[aria-sort="descending"]').waitFor();
+  await modal.getByRole("button", { name: "清除排序", exact: true }).click();
+  assert.equal(await modal.locator('th[aria-sort="descending"]').count(), 0);
+  await modal.getByText(/完整 SQL/).click();
+  await modal.getByText("复制 SQL 原文").click();
+  await modal.getByText("✓ 已复制").waitFor();
+  assert.equal(await main.evaluate(() => window.qaCopied), "SELECT 1 AS id");
+  await modal.getByText("下载完整 CSV").click();
+  const openFolder = modal.getByRole("button", { name: "打开文件夹" });
+  await openFolder.waitFor();
+  assert.equal(readFileSync(join(storage.exports, result + ".csv"), "utf8"), "id\n1\n");
+  // Check the action without launching Explorer on the operator's machine.
+  await main.route("**/desktop/window/open-exports", route => route.fulfill({ status: 204 }));
+  const requested = main.waitForRequest("**/desktop/window/open-exports");
+  await openFolder.click();
+  assert.equal((await requested).method(), "POST");
+  await modal.getByText("关闭 Esc").click();
+  console.log("result modal copy, native CSV receipt and open-folder action passed");
 
   const button = (name) => main.getByRole("button", { name, exact: true });
   await button("筛选数据").click();
@@ -233,6 +274,33 @@ try {
   await main.locator(".db-filters input").dispatchEvent("keydown", { key: "Enter", isComposing: true });
   assert(await main.locator(".db-dialog[open] .db-filters").isVisible(), "IME confirmation must not apply a filter");
   await button("应用筛选").click();
+  await main.waitForFunction(() => document.querySelector(".db-cell")?.textContent === "2");
+  await button("筛选数据").click();
+  await button("添加条件").click();
+  const toggle = main.locator(".db-filter-join");
+  assert.equal(await toggle.innerText(), "AND");
+  await toggle.click();
+  assert.equal(await toggle.innerText(), "OR");
+  await main.locator(".db-filters input").last().fill("1");
+  await button("应用筛选").click();
+  await main.waitForFunction(() => document.querySelector(".db-cell")?.textContent === "1");
+  assert.equal(await main.locator(".db-conditions small").innerText(), "OR");
+  await button("筛选数据").click();
+  assert.equal(await toggle.innerText(), "OR");
+  await toggle.press("Space");
+  assert.equal(await toggle.innerText(), "AND");
+  await main.locator(".db-filter-body").getByRole("button", { name: "取消" }).click();
+  assert.equal(await main.locator(".db-conditions small").innerText(), "OR");
+  await main.locator(".db-conditions .db-condition").last().click();
+  await main.waitForFunction(() => document.querySelector(".db-cell")?.textContent === "2");
+  assert.equal(await main.locator(".db-conditions small").count(), 0);
+  await main.locator(".db-heading").first().focus();
+  await main.keyboard.press("Alt+ArrowDown");
+  await main.getByText("当前页降序排序", { exact: true }).click();
+  await main.waitForFunction(() => document.querySelector(".db-cell")?.textContent === "299");
+  await main.locator(".db-heading").first().focus();
+  await main.keyboard.press("Alt+ArrowDown");
+  await main.getByText("清除当前页排序", { exact: true }).click();
   await main.waitForFunction(() => document.querySelector(".db-cell")?.textContent === "2");
   await main.locator(".db-heading").first().focus();
   await main.keyboard.press("Enter");

@@ -1,0 +1,34 @@
+Open Intelligent UI
+Copyright (c) 2026 Open Intelligent UI contributors
+
+Licensed under the MIT License. See LICENSE.
+
+This repository also includes files generated from UI SDK
+(@ui-sdk/core and @ui-sdk/react, https://ui-sdk.dev), which is
+Copyright 2026 Vercel, Inc. and licensed under the Apache License,
+Version 2.0:
+
+  packages/react/src/styles/ui-sdk.generated.css
+    UI SDK's web.css, confined to the renderer's root element.
+
+  packages/core/src/prompt/ui-sdk-catalog.generated.ts
+  skills/intelligent-ui/references/components.md
+    Component descriptions, structures, examples and props taken from
+    the documentation published in the @ui-sdk/react package.
+
+Icons are drawn with Lucide (https://lucide.dev), licensed under the
+ISC License.
+
+design/third-party/heroui.DESIGN.md is the DESIGN.md of HeroUI's default
+theme, copied unchanged from apps/docs/public/react/DESIGN.md in
+https://github.com/heroui-inc/heroui (commit b58fb7a). HeroUI is
+Copyright 2025 NextUI Inc. and licensed under the Apache License,
+Version 2.0. The file is an example of a design written for another
+component library; the playground and the tests read it.
+
+The documentation site (apps/docs) follows the look of HeroUI's
+documentation site (apps/docs in the same repository, commit 796b692,
+under the same license): the docs-shell tokens in
+apps/docs/src/app/global.css (the steps of text, item, card, demo and
+code colours, and the typography of a page) are adapted from its
+src/app/global.css.

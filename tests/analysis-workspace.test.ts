@@ -1,3 +1,4 @@
+import { archivedEvidence } from "./archived-evidence.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -48,7 +49,12 @@ it("recovers authorized workspace data and structured/source cache hits after a 
     service = await AnalysisService.create(app);
     const session = await service.createSession(config, owner);
     const sql = "SELECT region, amount FROM public.sales ORDER BY region";
-    const source = await session.db.query(sql, { label: "Sales for comparison" });
+    const source = await session.db.query(sql, { label: "Sales for comparison", columnLabels: [
+      { field: "amount", label: "销售金额" }, { field: "absent", label: "不存在" },
+      { field: "region", label: "地区" }, { field: "region", label: "重复注释" },
+    ] });
+    assert.equal(source.columns.find(c => c.name === "region")?.displayName, undefined);
+    assert.equal(source.columns.find(c => c.name === "amount")?.displayName, "销售金额");
     const operation = { aggregates: [{ fn: "sum" as const, field: "amount", as: "total" }] };
     const [first, second] = await Promise.all([
       session.db.resultCompute(source.id, operation),
@@ -58,7 +64,7 @@ it("recovers authorized workspace data and structured/source cache hits after a 
     assert.equal([first, second].filter(result => result.cached).length, 1);
     assert.deepEqual((await service.results.read(first.id, 0, 1))?.rows, [["190.0000"]]);
     const snapshot = await service.createSnapshot(session.id, owner, source.id, "Quarter data");
-    const chart = await service.artifacts.createChart({ sessionId: session.id, spec: {
+    const chart = await archivedEvidence(service.artifacts, service.results, { sessionId: session.id, spec: {
       type: "bar", title: "Sales", result_id: source.id, x: { field: "region" }, value: { field: "amount" },
     } });
     assert.equal(chart.artifact.source.result_id, source.id);
@@ -101,6 +107,7 @@ it("recovers authorized workspace data and structured/source cache hits after a 
     const reopened = await service.createSession(config, owner, session.id);
     const reused = await reopened.db.query(sql, { reuse: true });
     assert.equal(reused.id, source.id);
+    assert.equal(reused.columns.find(c => c.name === "amount")?.displayName, "销售金额");
     assert.equal(reused.cached, true);
     assert.equal(reopened.db.snapshot().queries.used, 0);
     assert.ok(source.reuseKey);

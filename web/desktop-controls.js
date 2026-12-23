@@ -31,6 +31,7 @@ const paths = {
   more: "M5 12h.5m6.25 0h.5m6.25 0h.5",
   check: "m4 12 5 5L20 6",
   lock: "M6 10h12v10H6zM8 10V7a4 4 0 1 1 8 0v3",
+  sortBoth: "M7 20V4M3 8l4-4 4 4M17 4v16m-4-4 4 4 4-4",
   sortAsc: "M12 20V5m-6 6 6-6 6 6",
   sortDesc: "M12 4v15m-6-6 6 6 6-6",
   info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 7.5v.2",
@@ -181,10 +182,12 @@ export function menu(anchor, entries, at) {
       closePopup();
       action();
     });
+    b.disabled = !action;
     if (note) b.append(el("small", null, /^Ctrl (?:Shift )?[A-Z]$/.test(note) ? shortcut(note) : note));
     body.append(b);
   }
   popup(anchor, body, at);
+  return body;
 }
 export async function copy(value) {
   try {

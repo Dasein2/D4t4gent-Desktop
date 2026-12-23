@@ -11,6 +11,8 @@ import type { ServerQueryTimeout } from "../query-timeout.js";
 
 export interface ColumnMeta {
   name: string;
+  /** Presentation only. SQL, masking, projections and references use the original name/index. */
+  displayName?: string;
   type: string;
 }
 

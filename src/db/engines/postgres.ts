@@ -156,12 +156,13 @@ export class PostgresEngine implements Engine {
     this.client = await this.newClient(stream);
     const types = await this.rawQuery("select oid::int as oid, typname from pg_type");
     for (const row of types as unknown as Array<[number, string]>) this.typeNames.set(row[0], row[1]);
-    const pidRow = await this.rawQuery("SELECT pg_backend_pid()");
-    this.backendPid = Number((pidRow as unknown as Array<[number]>) [0]?.[0] ?? 0) || 0;
-    const version = await this.rawQuery("SHOW server_version_num");
-    this.serverVersion = Number((version as unknown as Array<[string]>) [0]?.[0] ?? 0) || 0;
-    const versionText = await this.rawQuery("SHOW server_version");
-    this.versionText = String((versionText as unknown as Array<[string]>) [0]?.[0] ?? "");
+    // One read instead of three round trips through a bastion.
+    const [info] = await this.rawQuery(
+      "SELECT pg_backend_pid(), current_setting('server_version_num'), current_setting('server_version')",
+    );
+    this.backendPid = Number(info?.[0] ?? 0) || 0;
+    this.serverVersion = Number(info?.[1] ?? 0) || 0;
+    this.versionText = String(info?.[2] ?? "");
     const mismatch = versionMismatchNote(this.profile.id, this.versionText);
     if (mismatch) this.notes.push(mismatch);
     try {

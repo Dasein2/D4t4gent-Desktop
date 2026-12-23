@@ -23,6 +23,7 @@ import { DbSession } from "../db/session.js";
 import { assertTargetAllowed, createEngine } from "../db/engines/index.js";
 import { SshTunnel, normalizeHostKeyFingerprint, probeHostKeys, type HostKeyObservation } from "../db/ssh-tunnel.js";
 import { ResultStore, type ResultPage, type ResultMeta } from "../results/store.js";
+import { resultSortLimit, savedOrder, type ResultSort } from "../results/order.js";
 import { ArtifactService } from "../artifacts/service.js";
 import { DiagramService } from "../artifacts/diagrams.js";
 import type { DiagramRequest } from "../artifacts/diagram-types.js";
@@ -228,7 +229,7 @@ export class AnalysisService {
     if (app.analysisWorkspace) {
       this.workspace = new AnalysisWorkspace(this.history, results, new SnapshotStore(join(app.dataDir, "snapshots")),
         artifacts, this.diagrams.renderer, this.sharedAssets);
-      if (app.presentation) this.presentation = new PresentationRuntime(new DataBindingResolver(this.workspace, results, artifacts));
+      if (app.intelligentUI && app.presentation) this.presentation = new PresentationRuntime(new DataBindingResolver(this.workspace, results));
       if (this.presentation && app.uiEvents && app.persistentCanvases) {
         this.canvasStore = new CanvasStore(join(app.dataDir, "canvases"), this.history, this.presentation, id => this.sessionTransitions.has(id));
       }
@@ -253,7 +254,7 @@ export class AnalysisService {
     const secret = AnalysisService.providerSecret(providerKeys, app.model.provider);
     const model = await createModelHandle(app, savedKey, { providers: owned, ...secret });
     const results = new ResultStore(`${app.dataDir}/results`);
-    const artifacts = new ArtifactService(new ArtifactStore(join(app.dataDir, "artifacts")), results, app.budgets, analysisOptions(app).maxSeries);
+    const artifacts = new ArtifactService(new ArtifactStore(join(app.dataDir, "artifacts")), results);
     let python: AnalysisRuntime | undefined;
     const skills = app.analysisSkills ? await SkillRegistry.load().catch(() => {
       console.warn("Analysis skills disabled because the packaged registry failed to load");
@@ -1021,7 +1022,7 @@ export class AnalysisService {
     const chosen = { provider: handle.model.provider, modelId: handle.model.id, thinkingLevel: level };
     const agent = latest.agent ?? {};
     const contextWindow = handle.model.contextWindow;
-    const updated = { ...latest, agent: { ...agent, provider: chosen.provider, model: chosen.modelId,
+    const updated = { ...latest, agent: { ...agent, model_ready: true, provider: chosen.provider, model: chosen.modelId,
       thinking_level: level, selection: chosen, context_window: contextWindow,
       context_usage: agent.context_usage ? { ...agent.context_usage, contextWindow,
         percent: typeof agent.context_usage.tokens === "number" ? agent.context_usage.tokens / contextWindow * 100 : null } : null,
@@ -1044,6 +1045,7 @@ export class AnalysisService {
     let savedTitle: string | undefined;
     let skillsRevision: string | undefined;
     let selection: ChannelSelectionRequest | undefined;
+    let previouslyUnconfigured = false;
     if (sessionId) {
       const previous = this.history.getSession(sessionId, ownerKey);
       savedTitle = typeof previous.snapshot.title === "string" ? previous.snapshot.title : undefined;
@@ -1057,12 +1059,15 @@ export class AnalysisService {
       }
       files = previous.businessContext?.files;
       selection = previous.snapshot.agent?.selection ?? undefined;
+      previouslyUnconfigured = previous.snapshot.agent?.model_ready === false;
       // Older snapshots may record provider/model but no explicit selection.
       if (!selection && previous.snapshot.agent?.provider && previous.snapshot.agent?.model) {
         selection = { provider: previous.snapshot.agent.provider, modelId: previous.snapshot.agent.model };
       }
     }
-    await this.sweepExpired();
+    // The periodic sweeper handles idle sessions and retention. Only wait for
+    // other connections to close when we actually need to reclaim capacity.
+    if (!sessionId && this.sessions.size >= this.app.maxSessions) await this.sweepExpired();
     const active = sessionId ? this.sessions.get(sessionId) : undefined;
     if (active?.isBusy) throw new AppError("SESSION_BUSY", "请等待当前任务结束后再恢复分析。");
     if (this.sessions.size - Number(Boolean(active)) >= this.app.maxSessions) {
@@ -1077,12 +1082,12 @@ export class AnalysisService {
       }
       throw error;
     });
-    // A desktop user can browse a database before configuring the first model.
-    // Reopen that same local default without switching models or relaxing AI task checks.
-    const localDefault = !this.accounts && ownerKey === "account/desktop" && !this.modelReady &&
+    // Only a session explicitly saved without credentials can reopen the same unconfigured
+    // default for browsing. Never downgrade a configured channel or change a pinned model.
+    const sameUnconfiguredDefault = previouslyUnconfigured && !this.modelReady &&
       selection?.provider === this.app.model.provider && selection.modelId === this.app.model.modelId &&
       !this.providers.get(this.app.model.provider);
-    if (selection && !selected.handle.hasAuth && !localDefault) {
+    if (selection && !selected.handle.hasAuth && !sameUnconfiguredDefault) {
       throw new AppError("RECONNECT_MODEL_REQUIRED", "原模型缺少凭证，请选择可用模型后恢复分析。");
     }
     if (this.providers.get(this.app.model.provider) && !selected.handle.hasAuth) {
@@ -1113,6 +1118,7 @@ export class AnalysisService {
       businessContext: { scope, files },
       glossary: this.glossary,
       presentation: this.presentation,
+      workspace: this.workspace,
       workspaceList: this.workspace ? (id, input) => this.listWorkspace(id, ownerKey, input) : undefined,
       skills: !skillsRevision || skillsRevision === this.skills?.revision ? this.skills : undefined,
       skillsRevision,
@@ -1197,6 +1203,7 @@ export class AnalysisService {
 
   async listResults(sessionId: string, ownerKey: string) {
     this.sessionSnapshot(sessionId, ownerKey);
+    if (this.workspace) return (await this.workspace.visibleResults(sessionId, ownerKey))!;
     return this.results.listBySession(sessionId);
   }
 
@@ -1292,7 +1299,11 @@ export class AnalysisService {
 
   async listArtifacts(sessionId: string, ownerKey: string) {
     this.sessionSnapshot(sessionId, ownerKey);
-    return this.artifacts.listBySession(sessionId);
+    const charts = await this.artifacts.listBySession(sessionId);
+    const visible = await this.workspace?.visibleResults(sessionId, ownerKey, true);
+    if (!visible) return charts;
+    const ids = new Set(visible.map(meta => meta.id));
+    return charts.filter(chart => ids.has(chart.result_id));
   }
 
   diagramAssetVersion(sessionId: string, ownerKey: string) {
@@ -1328,12 +1339,13 @@ export class AnalysisService {
 
   /**
    * Artifacts outlive their session, so ownership is proved through the history index rather than a
-   * live session: a chart in a closed session must still render for the person who owns it.
+   * live session: evidence from a closed session must remain accessible for the person who owns it.
    */
   async getArtifact(artifactId: string, ownerKey: string): Promise<Artifact> {
     const artifact = await this.artifacts.get(artifactId);
     if (!artifact) throw new AppError("ARTIFACT_NOT_FOUND", `Artifact ${artifactId} not found`);
     this.history.getSession(artifact.session_id, ownerKey);
+    if (this.workspace) await this.workspace.authorize(artifact.session_id,ownerKey,artifact.source.result_id);
     return artifact;
   }
 
@@ -1366,6 +1378,7 @@ export class AnalysisService {
     const meta = await this.results.get(resultId);
     if (!meta) throw new AppError("RESULT_NOT_FOUND", `Result ${resultId} not found`);
     this.history.getSession(meta.sessionId, ownerKey);
+    await this.workspace?.authorize(meta.sessionId, ownerKey, resultId);
     if (meta.error) throw new AppError("RESULT_FAILED", `Query did not complete successfully: ${meta.error}`);
     const partial = meta.truncated !== "none";
     await auditExport(this.app.dataDir, {
@@ -1480,9 +1493,8 @@ export class AnalysisService {
       rowCount: result.rowCount, resultId: result.id };
     record(lastRun);
     await auditLibrary(this.app.dataDir, { ...audit, outcome: "ok", result_id: result.id });
-    const { used, limit } = session.db.snapshot().queries;
     return { result_id: result.id, row_count: result.rowCount, truncated: result.truncated, duration_ms: result.durationMs, lastRun,
-      queries_remaining: limit - used };
+      queries_used: session.db.snapshot().queries.used };
   }
 
   // ------------------------------------------------------------------- tasks
@@ -1519,13 +1531,18 @@ export class AnalysisService {
 
   // ----------------------------------------------------------------- results
 
-  async readResult(resultId: string, ownerKey: string, offset: number, limit: number): Promise<ResultPage> {
+  get sortLimit() { return resultSortLimit(analysisOptions(this.app)); }
+
+  async readResult(resultId: string, ownerKey: string, offset: number, limit: number, sort?: ResultSort): Promise<ResultPage> {
     const meta = await this.results.get(resultId);
     if (!meta) throw new AppError("RESULT_NOT_FOUND", `Result ${resultId} not found`);
     this.history.getSession(meta.sessionId, ownerKey);
+    await this.workspace?.authorize(meta.sessionId, ownerKey, resultId);
     if (meta.error) throw new AppError("RESULT_FAILED", `Query did not complete successfully: ${meta.error}`);
-    const page = await this.results.read(resultId, offset, limit, this.app.budgets.cellChars);
+    const order = sort && await savedOrder(this.results, meta, sort, this.sortLimit);
+    const page = await this.results.read(resultId, offset, limit, this.app.budgets.cellChars, order);
     if (!page) throw new AppError("RESULT_NOT_FOUND", `Result ${resultId} not found`);
+    await this.workspace?.authorize(meta.sessionId, ownerKey, resultId);
     return page;
   }
 
@@ -1611,11 +1628,6 @@ export class AnalysisService {
   async archiveArtifact(id: string, ownerKey: string, archived: boolean) {
     const artifact = await this.getArtifact(id, ownerKey);
     await this.artifacts.archive(id, artifact.session_id, archived);
-  }
-
-  async auditFigure(id: string, ownerKey: string, format: "png" | "svg", client?: string) {
-    const artifact = await this.getArtifact(id, ownerKey);
-    await auditExport(this.app.dataDir, { format, object: "artifact", object_id: id, owner_key: ownerKey, session_id: artifact.session_id, rows: artifact.data?.rows.length ?? 0, complete: artifact.source.truncated === "none", client });
   }
 
   // --------------------------------------------------------------- lifecycle

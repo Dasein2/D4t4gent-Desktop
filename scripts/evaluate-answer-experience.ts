@@ -65,8 +65,6 @@ const runs = selected.flatMap(scenario => Array.from({ length: repeat }, (_, ind
 const dataDir = await mkdtemp(join(tmpdir(), "data-agent-experience-"));
 app.dataDir = dataDir;
 app.budgets.taskTimeoutMs = 120_000;
-app.budgets.maxTurns = 14;
-app.budgets.maxQueries = 20;
 app.allowPrivateNetwork = true;
 const db = glossaryEval ? await frozenBusinessData() : await PGlite.create();
 const socket = new PGLiteSocketServer({ db, host: "127.0.0.1", port: 0, maxConnections: 8 });
@@ -124,8 +122,8 @@ try {
       const issues: string[] = [];
       if (task.status !== "succeeded") issues.push("task_not_succeeded");
       if (scenario.id === "value" && !cells.includes("10")) issues.push("value_not_backed_by_expected_cell");
-      if (scenario.id === "value" && (task.artifacts?.length || task.clarifications?.length)) issues.push("unneeded_chart_or_question");
-      if (scenario.id === "distribution" && (task.artifacts?.length !== 1 || !cells.includes("560.74"))) issues.push("distribution_or_chart_mismatch");
+      if (scenario.id === "value" && (task.surface_id || task.clarifications?.length)) issues.push("unneeded_chart_or_question");
+      if (scenario.id === "distribution" && (!task.surface_id || !cells.includes("560.74"))) issues.push("distribution_or_chart_mismatch");
       if (scenario.id === "distribution" && /\n\s*\|/.test(task.answer ?? "")) issues.push("duplicate_table_with_chart");
       if (saved) {
         const local = resultMetas.filter(result => result?.lineage?.parent_result_id === saved.id);
@@ -134,7 +132,7 @@ try {
         if (![10, 135.625, 320].every(value => values.some(actual => Math.abs(actual - value) < 1e-9)))
           issues.push("descriptive_statistics_mismatch");
         if (events.some(event => event.type === "tool_started" && event.data.tool === "query_execute")) issues.push("unneeded_source_query");
-        if (task.artifacts?.length || task.clarifications?.length) issues.push("unneeded_chart_or_question");
+        if (task.surface_id || task.clarifications?.length) issues.push("unneeded_chart_or_question");
       }
       if (scenario.id === "clarification" && (!answered || !cells.includes("2"))) issues.push("missing_grounded_clarification_or_corrected_result");
       const askedAt = events.findIndex(event => event.type === "question_asked");
@@ -150,7 +148,7 @@ try {
         status: task.status, error: task.error, turns: task.turns, queries: task.queries_used,
         analysis_plan_kind: task.analysis_plan?.kind,
         first_server_event_ms: firstStatus ?? null, answer_ready_ms: firstAnswer ?? null, execution_ms: task.execution_ms,
-        waiting_ms: task.waiting_ms ?? 0, answer_chars: task.answer?.length ?? 0, charts: task.artifacts?.length ?? 0,
+        waiting_ms: task.waiting_ms ?? 0, answer_chars: task.answer?.length ?? 0, interactive_answers: Number(Boolean(task.surface_id)),
         questions: task.clarifications?.map(q => ({ question: q.question, impact: q.impact, options: q.options, answer: q.answer?.text })) ?? [],
         glossary: variant ? { should_hit: scenario.shouldHit, hits, backing_cell: backingCell } : undefined,
         tools: events.filter(e => e.type === "tool_started").map(e => e.data.tool), answer: task.answer, acceptance: { passed: issues.length === 0, issues, manual_review_required: true },

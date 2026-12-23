@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { runInNewContext } from "node:vm";
-import { harness, plan } from "./support-phase6.js";
-import { until } from "./support.js";
+import { harness, reviewedSales, salesUI } from "./support-phase6.js";
 
 class Element {
   children: Element[] = [];
@@ -41,104 +40,25 @@ function canvasUI(handlers: object) {
   return { controller, body, entry };
 }
 
-it("uses a single authorized read per Trend edit and advances the mounted canvas independently of the task", async t => {
-  const h = await harness((turn, ids) => {
-    if (!turn) return plan;
-    if (turn === 1) return { name: "query_execute", args: {
-      sql: `SELECT day::text AS day, amount,
-        CASE WHEN target = '门店' THEN amount ELSE 0 END AS shop,
-        CASE WHEN target = '线上' THEN amount ELSE 0 END AS online
-        FROM sales ORDER BY day`,
-    } };
-    if (turn === 2) return { name: "presentation_publish", args: { dashboard: {
-      result_id: ids[0], title: "每日销售额", dimension: "day", measure: "amount", rows: [1, 0],
-      trend: { aggregation: "sum", groups: [{ label: "渠道", fields: ["shop", "online"] }] },
-    } } };
-    return { content: "[[dashboard]]" };
-  }, { canvases: true });
+it("uses a single authorized read per program edit and advances the canvas independently",async()=>{
+  const h=await harness((turn,ids)=>reviewedSales(turn,ids,salesUI.replace("bars","linechart")),{intelligentUI:true,canvases:true});
   try {
-    const { task } = await h.run("每日销售额与贡献");
-    assert.equal(task.status, "succeeded", JSON.stringify(task.error));
-    const session = h.session.id;
-    const store = h.service.canvases;
-    const { id } = await store.add(session, h.owner, { task_id: task.id, title: "趋势" });
-    await store.change(session, h.owner, id, { action: "rename", revision: 1, title: "销售趋势" });
-    const requests: string[] = [];
-    const api = async (path: string, options?: { method: string; body: unknown }) => {
-      requests.push((options?.method ?? "GET") + " " + path);
-      const response = await fetch(h.base + path, { headers: { ...h.auth, "content-type": "application/json" },
-        method: options?.method, body: JSON.stringify(options?.body) });
-      assert.ok(response.ok, String(response.status));
-      return await response.json();
-    };
-    const renders: { host: Element; data: any; actions: any }[] = [];
-    const { body, entry } = canvasUI({ state: { sessionId: session }, api,
-      render: (host: Element, board: string, data: any, actions: any) => {
-        assert.equal(board, id);
-        renders.push({ host, data, actions });
-      },
-    });
-    await entry.onclick();
-    await body.button("销售趋势").onclick();
-    const first = renders[0]!;
-    const dialog = body.querySelectorAll("dialog")[0]!;
-    dialog.scrollTop = 287;
-    assert.equal(first.data.revision, 2);
-    const [picker] = body.querySelectorAll("select");
-    assert.equal(picker!.label, "历史版本");
-    assert.equal(body.querySelectorAll("select").length, 1, "no unrelated style or drill-down controls");
-    assert.equal(body.button("全部层级"), undefined);
-    assert.equal(body.button("图例"), undefined);
-    const stream = t.mock.method(h.service.results, "iterateRows");
-    const selection = { start: "2026-12-01", end: "2026-12-02", split: 0, focus: 1 };
-    const input = (revision: number) => ({
-      action: "filter", component_id: "root", surface_id: id, revision, idempotency_key: "canvas-save-" + revision,
-      value: { ...selection, focus: revision % 2 + 1 },
-    });
-    for (const revision of [2, 3]) {
-      const saving = first.actions.interact(input(revision));
-      assert.equal(picker!.disabled, true);
-      const receipt = await saving;
-      assert.equal(receipt.snapshot.base_revision, revision);
-      assert.equal(receipt.snapshot.revision, revision + 1);
-      assert.equal(receipt.snapshot.mode, "state");
-      assert.deepEqual(receipt.snapshot.messages, []);
-      assert.doesNotMatch(JSON.stringify(receipt), /123\.4500|98\.1200/);
-      await first.actions.apply(receipt);
-      assert.equal(picker!.value, String(revision + 1));
-      assert.equal(picker!.disabled, false);
-      assert.equal(renders.at(-1)?.host, first.host);
-      assert.equal(renders.at(-1)?.data, receipt.snapshot);
-    }
-    assert.equal(stream.mock.callCount(), 2);
-    assert.equal(requests.filter(r => r.startsWith("GET")).length, 2, "one list, one board and no remount fetch");
-    assert.equal(dialog.scrollTop, 287);
-    assert.deepEqual(picker!.children.map(item => item.value), ["4", "3", "2", "1"]);
-    assert.equal((await h.service.readPresentation(task.id, h.owner)).revision, 1);
-    picker!.value = "3";
-    await picker!.onchange();
-    const past = renders.at(-1)!;
-    assert.equal(past.data.revision, 3);
-    assert.deepEqual(past.data.view.filters.root, selection);
-    assert.equal(past.actions.interact, undefined);
-    await body.button("恢复此版").onclick();
-    await until(() => renders.at(-1)?.data.revision === 5);
-    assert.deepEqual(renders.at(-1)?.data.view.filters.root, selection);
-
-    const change = (revision: number) => store.change(session, h.owner, id, { action: "interact", revision, input: input(revision) });
-    await assert.rejects(change(4), { code: "REVISION_CONFLICT" });
-    const original = (await h.service.results.get(h.ids[0]!))!;
-    await h.service.results.saveMeta({ ...original, truncated: "rows" });
-    await assert.rejects(change(5), { code: "INVALID_INPUT" });
-    await h.service.results.saveMeta(original);
-    for (let revision = 5; revision <= 31; revision++) await change(revision);
-    await h.restart();
-    const restored = await h.service.canvases.read(session, h.owner, id);
-    assert.equal(restored.versions.length, 30);
-    assert.equal(restored.versions[0]?.revision, 3);
-    assert.equal(restored.snapshot.revision, 32);
-    assert.deepEqual(restored.snapshot.view.filters.root, input(31).value);
-  } finally { await h.close(); }
+    const {task}=await h.run("画一张折线图");
+    assert.equal(task.status,"succeeded",JSON.stringify(task.error));
+    const {id}=await h.service.canvases.add(h.session.id,h.owner,{title:"交互视图",task_id:task.id});
+    const results=h.service.results;
+    const read=results.iterateRows.bind(results);
+    let reads=0;
+    results.iterateRows = (...args)=>{reads++;return read(...args);};
+    const change=await h.service.canvases.change(h.session.id,h.owner,id,{action:"interact",revision:1,
+      input:{surface_id:id,revision:1,idempotency_key:"canvas-input-01",action:"state",values:{selected:1}}});
+    assert.equal(reads,1);
+    assert.equal(change?.snapshot?.mode,"state");
+    assert.equal(change?.snapshot?.revision,2);
+    assert.deepEqual(change?.snapshot?.messages,[]);
+    assert.equal((await h.service.readPresentation(task.id,h.owner)).revision,1);
+    assert.equal((await h.service.canvases.read(h.session.id,h.owner,id)).snapshot.view.inputs?.selected,1);
+  } finally {await h.close();}
 });
 
 it("waits for pending view changes before saving a canvas and abandons a failed or detached view", async () => {

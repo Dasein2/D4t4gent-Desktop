@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { PublishInput } from "../presentation/spec.js";
 import { TOOL_GROUPS, type ToolGroup } from "./tool-profile.js";
 import { Type } from "typebox";
 import { z } from "zod";
@@ -8,14 +7,12 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import type { BudgetConfig } from "../config.js";
 import type { SessionCapabilities } from "../db/types.js";
 import type { ArtifactService } from "../artifacts/service.js";
-import { CHART_TYPES, type ChartSpec } from "../artifacts/types.js";
 import { AppError, isAppError } from "../errors.js";
 import type { ColumnMeta } from "../db/engines/base.js";
 import { cellText } from "../db/engines/base.js";
 import type { DbSession } from "../db/session.js";
 import { analysisTools, catalogOverview, OverviewInput, recoveryHint } from "./analysis-tools.js";
-import { analysisWorkflowTools, type AnalysisPlan, type AnalysisPlanInput, type AnalysisReview } from "./analysis-workflow.js";
-import type { VisualSuggestion } from "./visual-plan.js";
+import { analysisWorkflowTools, type AnalysisPlan, type AnalysisPlanInput } from "./analysis-workflow.js";
 import { diagramTools } from "./diagram-tools.js";
 import type { DiagramArtifact, DiagramRequest } from "../artifacts/diagram-types.js";
 import { ExecuteCodeInput } from "../analysis/execution/protocol.js";
@@ -27,12 +24,11 @@ const TOOL_TEXT_BUDGET = 12_000;
 const WorkspaceToolInput = WorkspaceQuery.extend({ limit: z.number().int().min(1).max(3).optional() });
 
 export const SOURCE_TOOLS = new Set(["query_execute", "query_explain", "data_discover", "catalog_overview", "catalog_search", "object_describe", "data_profile", "dataset_create", "dataset_list", "dataset_drop", "erd_create"]);
-const ANALYSIS_EXECUTION_TOOLS = new Set(["query_execute", "result_compute", "result_transform", "chart_create", "dataset_create", "execute_code"]);
+const ANALYSIS_EXECUTION_TOOLS = new Set(["query_execute", "result_compute", "result_transform", "dataset_create", "execute_code"]);
 
 export interface ToolRuntime {
   db: DbSession;
   budgets: BudgetConfig;
-  /** Chart artifacts are stored and compiled by the service, never by the model. */
   artifacts: ArtifactService;
   currentTaskId(): string | undefined;
   targetScope?(): string | undefined;
@@ -44,9 +40,7 @@ export interface ToolRuntime {
   askUser?(question: z.infer<typeof ClarificationQuestion>): Pick<TaskClarification, "id">;
   analysisPlan?(): AnalysisPlan | undefined;
   analysisWaiting?(): boolean;
-  setAnalysisPlan?(input: AnalysisPlanInput, suggestion?: VisualSuggestion): AnalysisPlan;
-  setAnalysisReview?(review: AnalysisReview, summary?: string): void;
-  invalidateAnalysisReview?(): void;
+  setAnalysisPlan?(input: AnalysisPlanInput): AnalysisPlan;
   createDiagram?(request: DiagramRequest): Promise<DiagramArtifact>;
   science?: boolean;
   coreTools?: boolean;
@@ -54,8 +48,8 @@ export interface ToolRuntime {
   executeCode?(callId: string, input: unknown, signal?: AbortSignal): ReturnType<AnalysisRuntime["execute"]>;
   workspaceList?(input: WorkspaceRequest): Promise<Record<string, unknown>>;
   canvasesEnabled?: boolean;
-  wantsPresentation?(): boolean;
-  publishPresentation?(input: PublishInput, signal?: AbortSignal): Promise<{ surface_id: string; revision: number }>;
+  intelligentUI?: boolean;
+  interactiveAnswer?(): boolean;
   loadSkill?(callId: string, input: SkillLoadRequest): ReturnType<TaskSkills["load"]>;
 }
 
@@ -90,15 +84,6 @@ function clampText(value: string, max = TOOL_TEXT_BUDGET): string {
   const head = Math.floor(max * 0.6);
   const tail = Math.floor(max * 0.3);
   return `${value.slice(0, head)}\n… [${value.length - head - tail} characters omitted] …\n${value.slice(-tail)}`;
-}
-
-export function normalizeChartSpec(spec: ChartSpec): ChartSpec {
-  const seriesField = spec.series?.field?.trim();
-  return {
-    ...spec,
-    y: spec.y?.field?.trim() ? spec.y : undefined,
-    series: seriesField && seriesField !== spec.x?.field ? spec.series : undefined,
-  };
 }
 
 function renderTable(columns: ColumnMeta[], rows: unknown[][], cellChars: number): string {
@@ -138,9 +123,12 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
     ],
     parameters: Type.Object({
       sql: Type.String({ description: "One read-only SQL statement" }),
-      label: Type.Optional(Type.String({ description: "Short label for the result, e.g. 'monthly revenue'" })),
+      label: Type.Optional(Type.String({ description: "Short Chinese title describing the result, e.g. 每月营收" })),
+      column_labels: Type.Optional(Type.Array(Type.Object({
+        field: Type.String({ minLength: 1, maxLength: 256 }), label: Type.String({ minLength: 1, maxLength: 64 }),
+      }, { additionalProperties: false }), { maxItems: 64, description: "Chinese display names for exact output fields. Keep original identifiers in SQL." })),
       max_rows: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "Stored row cap; does not limit source scan cost" })),
-      dry_run: Type.Optional(Type.Boolean({ description: "Return cost estimates without executing SELECT. Preflight consumes a query budget slot." })),
+      dry_run: Type.Optional(Type.Boolean({ description: "Return cost estimates without executing SELECT." })),
       reuse: Type.Optional(Type.Boolean({ description: "Opt in to recent exact-SQL session result reuse; reports original execution time and age. Off by default." })),
     }),
     executionMode: "sequential",
@@ -150,6 +138,7 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
         if (params.dry_run) { const inspection = await db.preflight(params.sql, signal); return textOutput(JSON.stringify(inspection), inspection); }
         const meta = await db.query(params.sql, {
           label: params.label,
+          columnLabels: params.column_labels,
           taskId: runtime.currentTaskId(),
           maxRows: params.max_rows,
           signal,
@@ -215,7 +204,7 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
         }
         const text = [
           `result_id=${page.id} rows=${page.rows.length} offset=${page.offset} stored_rows=${page.rowCount} truncated=${page.truncated} next_offset=${page.nextOffset ?? "null"}`,
-          ...(page.synthetic ? ["Contains simulated data; disclose the simulation in evidence review."] : []),
+          ...(page.synthetic ? ["Contains simulated data; disclose the simulation in the answer."] : []),
           "",
           renderTable(page.columns, page.rows, cellChars),
         ].join("\n");
@@ -238,11 +227,11 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
     name: "session_info",
     label: "Describe analysis session",
     description:
-      "Return the session's engine, environment, read-only/workspace capabilities, available schemas, dataset count and remaining query budget.",
-    promptSnippet: "Show engine, capabilities, schemas and budget for this session",
+      "Return the session's engine, environment, read-only/workspace capabilities, available schemas, dataset count and query count.",
+    promptSnippet: "Show engine, capabilities, schemas and query count for this session",
     parameters: Type.Object(runtime.revealGroup ? {
       tool_group: Type.Optional(Type.Union(TOOL_GROUPS.map(name => Type.Literal(name)), {
-        description: "Reveal tools for three idle turns: compute (local), visuals (plots, diagrams), management (snapshots, charts, job actions).",
+        description: "Reveal tools for three idle turns: compute (local), visuals (schema and provenance diagrams), management (snapshots, job actions).",
       })),
     } : {}),
     executionMode: "sequential",
@@ -272,8 +261,8 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
             .join(" ")}`,
           `workspace=${capabilities.workspaceName ?? "none"} access=${capabilities.workspaceAccess}${capabilities.workspaceNote ? ` (${capabilities.workspaceNote})` : ""}`,
           `datasets=${snapshot.datasets}`,
-          `presentation_publish=${runtime.publishPresentation ? "enabled" : "disabled"} canvas_save=${runtime.canvasesEnabled ? "enabled" : "disabled"} (independent of SQL workspace and datasets; saving requires a published interactive view, not a chart artifact or an inline widget)`,
-          `queries_used=${snapshot.queries.used} queries_limit=${snapshot.queries.limit}`,
+          `intelligent_ui=${runtime.intelligentUI ? "enabled" : "disabled"} canvas_save=${runtime.canvasesEnabled ? "enabled" : "disabled"} (independent of SQL workspace and datasets; saving requires a published interactive answer)`,
+          `queries_used=${snapshot.queries.used}`,
           `schemas=${db.scopesView.slice(0, 40).join(", ")}`,
           ...(capabilities.notes.length > 0 ? [`notes=${capabilities.notes.join(" | ")}`] : []),
         ].join("\n");
@@ -430,7 +419,7 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
     promptSnippet: "Inspect the execution plan for a read-only query",
     parameters: Type.Object({
       sql: Type.String({ description: "One SELECT statement; EXPLAIN is added by the service" }),
-      analyze: Type.Optional(Type.Boolean({ description: "Explicitly execute PostgreSQL EXPLAIN ANALYZE under read-only timeout; consumes budget and may be expensive" })),
+      analyze: Type.Optional(Type.Boolean({ description: "Explicitly execute PostgreSQL EXPLAIN ANALYZE under read-only timeout; may be expensive" })),
     }),
     executionMode: "sequential",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -538,7 +527,7 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
     name: "job_get",
     label: "Get job status",
     description:
-      "Report the status of the current analysis task and its query budget. P0 executes queries synchronously; there are no detached database jobs.",
+      "Report the status of the current analysis task and the session query count. P0 executes queries synchronously; there are no detached database jobs.",
     promptSnippet: "Show current task status and query usage",
     parameters: Type.Object({
       job_id: Type.Optional(Type.String({ description: "Task id; defaults to the current task" })),
@@ -552,7 +541,7 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
         const text = [
           `task_id=${String(status.task_id ?? params.job_id ?? "none")}`,
           `status=${String(status.status ?? "unknown")}`,
-          `queries_used=${snapshot.queries.used} queries_limit=${snapshot.queries.limit}`,
+          `queries_used=${snapshot.queries.used}`,
           "queries run synchronously; no detached jobs are created in this version",
         ].join("\n");
         return textOutput(text, { ...status, queries: snapshot.queries });
@@ -577,155 +566,6 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
       try {
         const cancelled = await runtime.cancelActive();
         return textOutput(cancelled ? "cancel requested" : "no running query to cancel", { cancelled });
-      } catch (error) {
-        return errorOutput(error);
-      }
-    },
-  });
-
-  const axisParams = (role: string, extra: Record<string, unknown> = {}) =>
-    Type.Object(
-      {
-        field: Type.String({ description: `Column name for the ${role} axis` }),
-        sort: Type.Optional(
-          Type.Union([Type.Literal("numeric"), Type.Literal("label")], {
-            description: "How to order the categories. Omit to keep SQL row order.",
-          }),
-        ),
-        order: Type.Optional(
-          Type.Array(Type.Union([Type.String(), Type.Number()]), {
-            description: "Explicit category order, e.g. [\"周一\",…,\"周日\"]",
-            maxItems: 500,
-          }),
-        ),
-        title: Type.Optional(Type.String({ description: "Axis title shown on the chart" })),
-        ...extra,
-      },
-      { additionalProperties: false },
-    );
-
-  const chartCreate = defineTool({
-    name: "chart_create",
-    label: "Create chart artifact",
-    description:
-      (runtime.publishPresentation ? "For interactive views and canvases use presentation_publish. " : "") +
-      "Turn a result_id into a standalone chart artifact. The result must already be " +
-      "the shape of the chart (one row per point): this layer never aggregates, never sorts strings implicitly " +
-      "and never invents missing points. Use line for time, bar for groups, heatmap for two dimensions, and funnel for sequential stage counts of one cohort. A funnel requires x.order with every stage in process order. Pie/donut use x/value, scatter uses numeric x/y/value, and KPI uses one value row. Value sorting and stack modes must be explicit. Use result_transform for TopN+Other.",
-    promptSnippet: "Chart a result as bar | line | heatmap | table and return the artifact id plus refs",
-    promptGuidelines: [
-      "Aggregate in SQL first (GROUP BY the axes). Duplicate points are rejected, not summed.",
-      "heatmap needs an explicit order or sort; there is no implicit string sort.",
-    ],
-    parameters: Type.Object(
-      {
-        result_id: Type.String({ description: "Result id returned by query_execute" }),
-        type: Type.Union([...CHART_TYPES, "auto" as const].map(type => Type.Literal(type)), {
-          description: "auto selects line for regularly spaced ordered dates, bar for categories, heatmap for x+y, kpi for one scalar. Explicit type overrides." }),
-        title: Type.Optional(Type.String({ description: "Chart title" })),
-        value_sort: Type.Optional(Type.Union([Type.Literal("asc"), Type.Literal("desc")])),
-        unit: Type.Optional(Type.String({ maxLength: 40 })),
-        x: Type.Optional(axisParams("x (category)")),
-        y: Type.Optional(axisParams("y (category, heatmap only)")),
-        series: Type.Optional(
-          Type.Object(
-            {
-              field: Type.String({ description: "Column that splits rows into series (long format, not a pivot)" }),
-              stack: Type.Optional(Type.Union([Type.Literal("none"), Type.Literal("stacked"), Type.Literal("percent")])),
-              title: Type.Optional(Type.String()),
-            },
-            { additionalProperties: false },
-          ),
-        ),
-        value: Type.Optional(
-          Type.Object(
-            {
-              field: Type.String({ description: "Numeric column plotted as the value" }),
-              format: Type.Optional(
-                Type.Union([
-                  Type.Literal("integer"),
-                  Type.Literal("decimal"),
-                  Type.Literal("percent"),
-                  Type.Literal("compact"),
-                ]),
-              ),
-              title: Type.Optional(Type.String()),
-            },
-            { additionalProperties: false },
-          ),
-        ),
-        color: Type.Optional(
-          Type.Object(
-            {
-              scale: Type.Optional(Type.Union([Type.Literal("sequential"), Type.Literal("diverging")])),
-              clip: Type.Optional(
-                Type.Union([Type.Literal("none"), Type.Literal("p95"), Type.Literal("p99")], {
-                  description: "Clamp the colour ramp so one outlier does not flatten it",
-                }),
-              ),
-            },
-            { additionalProperties: false },
-          ),
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    executionMode: "sequential",
-    // Writes an artifact file, but is idempotent: the same spec on the same result reuses one artifact.
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    execute: async (_id, params) => {
-      try {
-        const plan = runtime.analysisPlan?.();
-        const scope = plan?.scope_status === "ready" ? {
-          metric: plan.metric,
-          population: plan.population,
-          window: plan.window,
-          baseline: plan.baseline,
-          grain: plan.grain,
-          definition_basis: plan.definition_basis,
-        } : undefined;
-        const spec = normalizeChartSpec({
-          result_id: params.result_id,
-          type: params.type === "auto" ? "bar" : params.type,
-          title: params.title,
-          x: params.x,
-          y: params.y,
-          series: params.series,
-          value: params.value,
-          color: params.color,
-          value_sort: params.value_sort, unit: params.unit, scope,
-        });
-        const { artifact, reused } = await runtime.artifacts.createChart({
-          auto: params.type === "auto",
-          sessionId: db.id,
-          taskId: runtime.currentTaskId(),
-          spec,
-        });
-        const summary = artifact.summary!;
-        const warnings = artifact.compiled?.warnings ?? [];
-        const text = clampText(
-          [
-            summary.text,
-            reused ? "note: identical spec on the same result; the existing artifact was reused" : "",
-            warnings.length > 0 ? `warnings:\n- ${warnings.join("\n- ")}` : "",
-            artifact.alternates && artifact.alternates.length > 0
-              ? `alternates: ${artifact.alternates.map((item) => item.type).join(", ")} (the console can switch figure type without another tool call)`
-              : "",
-          ]
-            .filter(Boolean)
-            .join("\n"),
-        );
-        return textOutput(text, {
-          chart_id: artifact.id,
-          type: artifact.spec.type,
-          shape: summary.shape,
-          cells: summary.cells,
-          missing: summary.missing,
-          reused,
-          refs: summary.top.map((item) => ({ ref: item.ref, value: item.value })),
-          warnings,
-          alternates: (artifact.alternates ?? []).map((item) => item.type),
-        });
       } catch (error) {
         return errorOutput(error);
       }
@@ -783,36 +623,10 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
     jobGet,
     jobCancel,
     resultRead,
-    chartCreate,
     datasetCreate,
     datasetList,
     datasetDrop,
   ];
-  if (runtime.publishPresentation) {
-    tools.push(defineTool({
-      name: "presentation_publish",
-      label: "Compose a result-bound analysis view",
-      description: "Publish an interactive view for 交互视图 or 画布. For additive daily trends and change contributions use dashboard.trend without kind. For a complete grouped dashboard call with dashboard ONLY after a ready plan. This reviews selected dimension and measure cells and stages a headline, filter, chart and table together. For custom views, repeated dates and limited reviews use version:1 and components after analysis_review, with outer id root. For details use Select or DateRange and DataTable. Use complete data (1-500 rows), one reviewed displayed cell per result, exact reviewed zero-based Metric/EvidenceLink/WhatIf cells. Bind controls by result and field; link adds up to three other bound results the same control filters. WhatIf shows one reviewed numeric cell with a percentage scenario. Mermaid uses two edge fields. Plain labels only. No raw data, code, options or claims. A staged view previews reviewed data while you work and is published only after the answer passes review; staging again replaces it.",
-      parameters: Type.Unsafe<PublishInput>(z.toJSONSchema(PublishInput, { io: "input" })),
-      executionMode: "sequential",
-      execute: async (_id, input, signal) => {
-        const parsed = PublishInput.safeParse(input);
-        if (!parsed.success) {
-          // Only report schema paths, never supplied values or unknown property names.
-          const issue = parsed.error.issues[0]!;
-          const path = issue.path.join(".").replace(/\.(\d+)/g, "[$1]") || "presentation_publish";
-          throw new AppError("INVALID_INPUT", "Invalid field at " + path + " (" + issue.code + ").");
-        }
-        const { dashboard, components, version } = parsed.data;
-        if (dashboard && (components || version))
-          throw new AppError("INVALID_INPUT", "Supply dashboard alone or version:1 with components");
-        if (!dashboard && (!version || !components))
-          throw new AppError("INVALID_INPUT", "Missing " + (!version ? "version:1" : "components") + " for a custom view.");
-        const receipt = await runtime.publishPresentation!(parsed.data, signal);
-        return textOutput(JSON.stringify(receipt), receipt);
-      },
-    }));
-  }
   if (runtime.loadSkill) {
     tools.push(defineTool({
       name: "skill_load",
@@ -907,18 +721,15 @@ export function createDatabaseTools(runtime: ToolRuntime): ToolDefinition[] {
           failedLocal.add(localKey);
           if ((result.details as { worker_reason?: string }).worker_reason) workerStopped = true;
         }
-        if (!code && runsAnalysis && !input?.dry_run) runtime.invalidateAnalysisReview?.();
         if (key && code && code !== "ANALYSIS_SCOPE_REQUIRED") {
           failedPlans.add(key);
           if (code === "SQL_DIALECT_ERROR" || code === "SQL_FIELD_ERROR") sqlErrors++;
         }
-        let budget: Record<string, unknown> = {};
-        try { const snap = db.snapshot(); const task = runtime.taskStatus(); budget = { queries_remaining: Math.max(0, snap.queries.limit - snap.queries.used), turns_remaining: Math.max(0, Number(task.max_turns ?? budgets.maxTurns) - Number(task.turns ?? 0)) }; } catch { /* metadata-only catalog */ }
-        const warning = typeof budget.queries_remaining === "number" && budget.queries_remaining <= Math.ceil(budgets.maxQueries * .2) ? "Budget low: converge on findings using stored evidence." : "";
         const hint = workerStopped && localKey && code ? "Local SQL worker unavailable. Prefer enabled isolated Python over authorized results, otherwise disclose the gap. Do not silently requery."
           : previous && !code ? "Repeated successful call. Reuse the latest evidence unless scope or freshness changed." : "";
-        const content = [...result.content, ...(hint ? [{type:"text" as const, text:hint}] : []), { type: "text" as const, text: `budget=${JSON.stringify(budget)}${warning ? " " + warning : ""}` }];
-        return { ...result, content, details: { ...(result.details as object ?? {}), ...(previous && !code ? { repeated: true } : {}), budget } };
+        if (!hint) return result;
+        const content = [...result.content, { type: "text" as const, text: hint }];
+        return { ...result, content, details: { ...(result.details as object ?? {}), ...(previous && !code ? { repeated: true } : {}) } };
       },
     } as ToolDefinition;
   });

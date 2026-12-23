@@ -18,7 +18,8 @@ assert.ok(readFileSync(join(contents, "Resources/D4t4gent.icns")).subarray(0, 4)
 verifyStage(app);
 for (const name of ["node", "D4t4gent"]) verifyUniversal(readFileSync(join(bin, name)));
 for (const name of ["dist/desktop/server.js", "dist/desktop/mcp/bridge.js", "web/desktop.js",
-  "web/presentation/dist/desktop-editor.js", "skills/manifest.json", "NODE-LICENSE.txt", "LICENSE", "DEPENDENCIES.txt"])
+  "web/answer-evidence.js", "web/presentation/dist/desktop-editor.js", "web/presentation/dist/desktop-format.js",
+  "dist/artifacts/report-format.cjs", "skills/manifest.json", "NODE-LICENSE.txt", "LICENSE", "DEPENDENCIES.txt"])
   assert.ok(existsSync(join(runtime, name)), name);
 for (const { arch, cpu } of slices) {
   const path = join(runtime, "node_modules/@earendil-works/pi-tui/native/darwin/prebuilds", "darwin-" + arch, "darwin-platform.node");

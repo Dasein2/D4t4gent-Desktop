@@ -1,3 +1,4 @@
+import { archivedEvidence } from "./archived-evidence.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
@@ -43,7 +44,7 @@ it("renders task reports and Archify diagrams for authorized history", { timeout
     writer.setColumns([{ name: "area", type: "text" }, { name: "orders", type: "bigint" }, { name: "paid", type: "decimal" }]);
     await writer.append(["东区", "6", amount]);
     const result = await writer.finish("none", 1);
-    const { artifact: chart } = await service.artifacts.createChart({ sessionId: session, taskId,
+    const { artifact: chart } = await archivedEvidence(service.artifacts, service.results, { sessionId: session, taskId,
       spec: { type: "bar", title: "区域订单", result_id: result.id, x: { field: "area" }, value: { field: "orders" } } });
     const ref = result.id + "#row=0&col=1";
     const task: TaskRecord = {
@@ -145,6 +146,9 @@ it("renders task reports and Archify diagrams for authorized history", { timeout
         assert.match(output.fields, /area \(text\)/);
         assert.ok(output.figures[0]?.includes("区域订单"));
         assert.ok(html.includes(sql.replaceAll(">", "&gt;").replaceAll("'", "&#39;")));
+        assert.match(html, /<button[^>]*data-sql-toggle[^>]*>查看原文/);
+        assert.match(html, /<pre>SELECT\n  region/);
+        assert.equal(output.formattedSql, undefined, "source JSON retains only original SQL");
         assert.match(html, /输出字段：area \(text\)/);
         assert.match(html, /X 轴：area/);
         assert.match(html, /数值：orders/);
@@ -198,16 +202,16 @@ it("renders task reports and Archify diagrams for authorized history", { timeout
       assert.doesNotMatch(html + JSON.stringify(data), /SELECT region|#row=/);
     });
 
-    await t.test("embeds the chart and links the cited figure to the same source online and offline", async () => {
+    await t.test("keeps source citations offline without re-rendering an archived figure", async () => {
       const { html, data, figures } = await readReport(brief);
-      assert.equal(figures[0].title, "区域订单");
+      assert.deepEqual(figures, []);
       assert.match(data.brief!.lead, /东区共有 6 笔订单。 ?\[1\]/);
       assert.equal(data.values?.[0]?.value, "6");
       assert.equal(brief.links[0]?.id, ref);
       assert.match(html, /东区共有 6 笔订单/);
       assert.match(html, /-20% 是减少百分比/);
       assert.doesNotMatch(html, /#row=0&col=1/);
-      assert.match(html, /data:image\/svg\+xml;base64,/);
+      assert.doesNotMatch(html, /data:image\/svg\+xml;base64,/);
       assert.match(html, /<title>分析简报<\/title>/);
       assert.match(html, /href="#value-1" data-link="0"[^>]*><sup>\[1\]<\/sup>/);
       assert.match(html, /id="value-1"/);

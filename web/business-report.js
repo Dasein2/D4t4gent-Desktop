@@ -1,23 +1,8 @@
-import { chartAppearance } from "./charts.js";
-
 const el = (tag, text, cls) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (cls) node.className = cls; return node; };
 const button = (label, click, cls = "ghost") => { const b = el("button", label, cls); b.type = "button"; b.onclick = click; return b; };
 const signed = value => value === null ? "—" : value.startsWith("-") ? "−" + value.slice(1) : value === "0" ? "0" : "+" + value;
 
-export function businessTrendOption({ days, comparison, index, type, zoom, animation }) {
-  const point = days[index];
-  const current = days.map(d => d.current ? Number(d.current.value.value) : null);
-  return {
-    animation, tooltip: { trigger: "axis" }, legend: { top: 0 }, grid: { left: 59, right: 19, top: 37, bottom: days.length > 7 ? 65 : 38 },
-    xAxis: { type: "category", data: days.map(d => d.day), axisLabel: { formatter: v => v.slice(5) } }, yAxis: { type: "value" },
-    dataZoom: days.length > 7 ? [{ type: "slider", bottom: 8, ...zoom }, { type: "inside", ...zoom }] : [],
-    series: [{ id: "current", name: "本期", type, color: "#256e64", showSymbol: true, symbolSize: 10, data: current,
-      markPoint: { silent: true, data: point?.current ? [{ coord: [point.day, current[index]], symbolSize: 24 }] : [] } },
-      ...(comparison ? [{ id: "comparison", name: "对比期", type: "line", lineStyle: { type: "dashed" }, data: days.map(d => d.comparison ? Number(d.comparison.value.value) : null) }] : [])],
-  };
-}
-
-export function createBusinessReports({ api, ensureEcharts, openRef }) {
+export function createBusinessReports({ api, openRef }) {
   async function render(host, id, { signal } = {}) {
     if ([...host.querySelectorAll("[data-business-result]")].some(n => n.dataset.businessResult === id)) return;
     const card = el("section", undefined, "business-report");
@@ -53,17 +38,13 @@ export function createBusinessReports({ api, ensureEcharts, openRef }) {
     const select = el("select"); select.setAttribute("aria-label", "选择观察日期");
     for (const d of days) { const opt = el("option", d.day); opt.value = d.day; select.append(opt); }
     const controls = el("div", undefined, "business-actions");
-    const layout = el("div", undefined, "business-figures");
-    const trend = el("div", undefined, "business-trend"); trend.setAttribute("aria-label", "趋势图：也可用日期选择器操作");
+    const layout = el("div", undefined, "business-values");
     const channels = el("div", undefined, "business-channels");
-    const hasTrend = request.grain === "day" && days.length > 1 && days.some(d => d.current || d.comparison);
-    let type = "line", chart, index = Math.max(0, days.findLastIndex(d => d.current)), selectedChannel;
+    let index = Math.max(0, days.findLastIndex(d => d.current)), selectedChannel;
     select.selectedIndex = index;
     if (request.grain === "day" && days.length > 1) controls.append(select);
-    if (hasTrend) layout.append(trend);
     layout.append(channels);
     card.replaceChildren(heading, context, headline, controls, layout, reasons, definition);
-    const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
     const cell = (label, datum, unit = metric.unit) => datum ? button(`${label}${datum.value} ${unit}`, () => openRef(datum.ref)) : el("span", `${label}—`);
     function breakdown(label, current, previous, change, currentDay, previousDay, deductions = []) {
       const dlg = el("dialog", undefined, "object-dialog business-evidence");
@@ -97,7 +78,6 @@ export function createBusinessReports({ api, ensureEcharts, openRef }) {
       if (dimension) channels.append(el("h3", `${dimension.label}${d.breakdown_comparable ? "增减" : "明细"}`));
       if (dimension && !dimension.additive) channels.append(el("p", "各组不可加总；点分组查看数值及可用的分子、分母。", "muted"));
       if (dimension && !d.channels.length) channels.append(el("p", "该日期无已保存分组。", "muted"));
-      if (d.breakdown_comparable) channels.append(el("p", `统一刻度：±${report.max_change} ${metric.unit}；中线为 0`, "muted"));
       for (const c of d.channels) {
         const b = button(undefined, () => {
           selectedChannel = c.key;
@@ -107,74 +87,13 @@ export function createBusinessReports({ api, ensureEcharts, openRef }) {
         b.setAttribute("aria-pressed", String(selectedChannel === c.key));
         b.append(el("span", c.label));
         if (d.breakdown_comparable) {
-          const axis = el("span", undefined, "business-axis");
-          const bar = el("span", undefined, "business-bar" + (Number(c.change) < 0 ? " negative" : ""));
-          bar.style.width = `${report.max_change ? Math.min(50, 50 * Math.abs(Number(c.change)) / report.max_change) : 0}%`;
-          axis.append(bar); b.append(axis, el("strong", `${signed(c.change)} ${metric.unit}`));
+          b.append(el("strong", `${signed(c.change)} ${metric.unit}`));
         } else b.append(el("strong", `${c.current?.value?.value ?? "—"} / ${c.comparison?.value?.value ?? "—"} ${metric.unit}`));
         channels.append(b);
       }
-      if (chart) chart.setOption({ animationDurationUpdate: motionPreference.matches ? 0 : 240, series: [{ id: "current", markPoint: { data: d.current ? [{ coord: [d.day, Number(d.current.value.value)], symbolSize: 24 }] : [] } }] });
     }
     select.onchange = () => { index = select.selectedIndex; selectedChannel = undefined; update(); };
     update();
-
-    if (hasTrend) {
-      void ensureEcharts().then(echarts => {
-        if (!card.isConnected) return;
-        chart = echarts.init(trend, null, { renderer: "svg" });
-        const optionForView = (animation, zoom) => businessTrendOption({ days, comparison: request.comparison, type, index, zoom, animation });
-        const currentZoom = () => {
-          const range = chart.getOption().dataZoom?.[0];
-          return range && { start: range.start, end: range.end };
-        };
-        const repaint = (zoom, animation = false) => {
-          const dark = document.documentElement.classList.contains("dark");
-          chart.setOption(chartAppearance({ ...optionForView(animation, zoom), animationDuration: 220 }, dark), true);
-        };
-        repaint(undefined, !motionPreference.matches);
-        chart.on("click", p => { if (p.componentType !== "series") return; index = p.dataIndex; select.selectedIndex = index; selectedChannel = undefined; update(); });
-        update();
-        const toggle = button("切换为柱状图", () => {
-          type = type === "line" ? "bar" : "line";
-          toggle.textContent = type === "line" ? "切换为柱状图" : "切换为折线图";
-          // ECharts creates a new series model for a new type, so resend the data too.
-          repaint(currentZoom());
-        });
-        controls.append(toggle);
-        const exportStatus = el("span", "", "muted"); exportStatus.setAttribute("role", "status");
-        for (const format of ["svg", "png"]) controls.append(button(`导出趋势 ${format.toUpperCase()}`, () => {
-          // Rebuild from saved data + current UI state, not ECharts' transitional getOption model.
-          const width = trend.clientWidth, height = trend.clientHeight;
-          const holder = el("div"); holder.style.cssText = "position:fixed;left:-9999px;top:0"; document.body.append(holder);
-          let copy;
-          try {
-            const option = optionForView(false, currentZoom());
-            copy = format === "svg" ? echarts.init(null, null, { renderer: "svg", ssr: true, width, height }) : echarts.init(holder, null, { renderer: "canvas", width, height });
-            copy.setOption({ ...option, backgroundColor: "#fff" }, true);
-            const a = el("a"); a.download = `${report.result_id}.${format}`;
-            a.href = format === "svg" ? `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(copy.renderToSVGString())}` : copy.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#fff" });
-            a.click(); exportStatus.textContent = "";
-          } catch (error) { exportStatus.textContent = `导出失败：${error.message}`; }
-          finally { copy?.dispose(); holder.remove(); }
-        }));
-        controls.append(exportStatus);
-        const resize = new ResizeObserver(() => chart.resize()); resize.observe(trend);
-        const refreshAppearance = () => repaint(currentZoom());
-        const theme = new MutationObserver(refreshAppearance);
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-        motionPreference.addEventListener("change", refreshAppearance);
-        const remove = new MutationObserver(() => {
-          if (card.isConnected) return;
-          remove.disconnect();
-          resize.disconnect();
-          theme.disconnect();
-          motionPreference.removeEventListener("change", refreshAppearance);
-          chart.dispose();
-        });
-        remove.observe(document.body, { subtree: true, childList: true });
-      }).catch(error => { trend.textContent = error.message; });
-    }
 
   }
   return render;

@@ -34,8 +34,7 @@ let verifiedRef;
 let hold;
 const provider=createServer(async (req,res)=>{
   if (req.headers.authorization!=="Bearer "+modelKey) {res.writeHead(401).end();return;}
-  // Force a reproducible tool sequence while using the actual SDK, read-only
-  // gateway, SQL result store, evidence review and task stream in the installer.
+  // Exercise the real SDK, read-only gateway, evidence store and IUI publisher.
   if(req.method==="POST" && req.url==="/v1/chat/completions") {
     if (hold) await hold.promise;
     let raw="";
@@ -46,14 +45,20 @@ const provider=createServer(async (req,res)=>{
     const result=JSON.stringify(replies).match(/\bres_[a-z0-9]{8,32}\b/)?.[0];
     if(result) verifiedRef=result+"#row=0&col=0";
     const plan=[
-      ["analysis_plan",{kind:"descriptive",delivery:"report",scope_status:"ready",metric:"样本总数",definition_basis:table+" 表行数"}],
-      ["query_execute",{sql:"SELECT COUNT(*) AS sample_count FROM "+table}],
-      ["analysis_review",{status:"supported",refs:[verifiedRef]}],
+      ["query_execute",{sql:"SELECT COUNT(*) AS sample_count FROM "+table,label:"样本统计",
+        column_labels:[{field:"sample_count",label:"样本总数"}]}],
     ];
     const command=plan[step];
     const delta=command ? {role:"assistant",tool_calls:[{index:0,id:"call_"+step,type:"function",
       function:{name:command[0],arguments:JSON.stringify(command[1])}}]} :
-      {role:"assistant",content:"样本总数为 "+expected+"（"+verifiedRef+"）。"};
+      {role:"assistant",content:[
+        "样本总数为 "+expected+"（"+verifiedRef+"）。",
+        "",
+        "```d4-iui",
+        'data '+result+' ["sample_count"]',
+        '<Metric y="sample_count" row={0} title="样本总数"/>',
+        "```",
+      ].join("\n")};
     res.writeHead(200,{"Content-Type":"text/event-stream"});
     for (const choice of [{delta,finish_reason:null},{delta:{},finish_reason:command?"tool_calls":"stop"}]) {
       res.write("data: "+JSON.stringify({id:"chatcmpl-local",model:"toy-model",choices:[{index:0,...choice}]})+"\n\n");
@@ -114,15 +119,30 @@ async function check(pass) {
     assert.equal((await fetch(base+"/v1/profiles",{headers:{origin:"https://example.org",Authorization:"Bearer "+token}})).status,403);
     if(previous)assert.equal((await fetch(base+"/v1/profiles",{headers:{Authorization:"Bearer "+previous}})).status,401);
     previous=token;
-    const html=await (await fetch(base)).text();
+    const page=await fetch(base);
+    const csp=page.headers.get("content-security-policy");
+    assert.match(csp, /worker-src 'self'/);
+    assert.match(csp, /frame-src 'self'/);
+    assert.doesNotMatch(csp, /unsafe-eval/);
+    const html=await page.text();
+    const {features}=await api("/healthz");
+    assert(features.workspace && features.presentation && features.intelligent_ui && features.ui_events);
+    assert.equal((await fetch(base+"/presentation/explore-trend.js")).status,404);
     assert(html.includes("desktop.js") && !html.includes(token));
     assert.equal((await api("/desktop/intro")).empty,pass===1);
     for(const path of ["/desktop.js","/desktop.css","/desktop-workspace.js","/desktop-workspace.css","/desktop-browser.js",
       "/desktop-mcp.js","/desktop-mcp-grants.js","/desktop-mcp-components.js","/desktop-mcp.css",
       "/desktop-controls.js","/desktop-document.js","/desktop-grid.js","/presentation/desktop-editor.js","/presentation/desktop-format.js",
-      "/workbench.css","/model-manager.js?load=1","/presentation/index.js","/brand/postgres.svg"]){
+      "/presentation/bound-charts.js","/presentation/iui.js","/presentation/iui-icons.js",
+      "/presentation/interactive-worker.js","/presentation/web-worker.js","/answer-surface.js",
+      "/workbench.css","/result-order.js","/model-manager.js?load=1","/presentation/index.js","/brand/postgres.svg"]){
       const asset=await fetch(base+path);
       assert.equal(asset.status,200,path);
+      if(path.endsWith("-worker.js")) {
+        const workerCsp=asset.headers.get("content-security-policy");
+        assert.match(workerCsp, /script-src 'wasm-unsafe-eval'/);
+        assert.match(workerCsp, /connect-src 'none'/);
+      }
       assert.match(asset.headers.get("content-type"),/javascript|css|svg/,path);
       assert((await asset.arrayBuffer()).byteLength > 0);
     }
@@ -130,6 +150,8 @@ async function check(pass) {
     await api("/desktop/window/invalid","POST",undefined,404);
     await api("/desktop/window/taskFinished","POST",undefined,404);
     await api("/desktop/window/locations","POST",undefined,204);
+    await api("/desktop/window/open-exports","POST",undefined,204);
+    await api("/desktop/window/open-exports:other","POST",undefined,404);
     assert((await api("/v1/model/providers")).editable);
     if(pass===1){
       const config={name:"Loopback",api:"openai-completions",baseUrl:"http://127.0.0.1:"+provider.address().port+"/v1",
@@ -201,7 +223,7 @@ async function check(pass) {
         assert.equal(limited.rows.length,50); assert(limited.hasMore);
       }
       console.log("Source browser, SQL, independent analysis budget and SQL guard passed");
-      const {task,events_url}=await api(path+"/tasks","POST",{goal:"请用只读查询统计 "+table+" 的总行数。",max_turns:7},202);
+      const {task,events_url}=await api(path+"/tasks","POST",{goal:"请用只读查询统计 "+table+" 的总行数。"},202);
       const stream=await fetch(base+events_url,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(20000)});
       assert.equal(stream.status,200);
       assert.match(stream.headers.get("content-type"),/event-stream/);
@@ -217,8 +239,45 @@ async function check(pass) {
       assert.equal(results.length,1);
       assert.equal(results[0].id,verifiedRef.split("#")[0]);
       assert.equal(Number(results[0].preview[0][0]),expected);
-      assert(events.includes("analysis_review"));
-      console.log("Desktop SDK, SQL, streaming, evidence review and answer reference passed");
+      assert.deepEqual(finished.result_sources,[results[0].id]);
+      assert(events.includes("event: ui_ready\n"));
+      const snapshot=await api("/v1/tasks/"+task.id+"/presentation");
+      assert.equal(snapshot.status,"published");
+      const {live,tables}=snapshot.messages[0].createSurface.dataModel;
+      assert.deepEqual(live.binding,{id:results[0].id,fields:["sample_count"]});
+      assert.equal(tables.length,1);
+      assert.equal(tables[0].id,results[0].id);
+      assert.deepEqual(tables[0].fields,["sample_count"]);
+      assert.deepEqual(tables[0].columns,[0]);
+      assert.deepEqual(tables[0].rows,results[0].preview);
+      assert.equal(live.web.length,1);
+      assert.match(live.web[0].iui,/<ResultView\b/);
+      assert.equal(live.web[0].figures.length,1);
+      const metric=live.web[0].figures[0];
+      assert.equal(metric.kind,"metric");
+      assert.equal(metric.dataset,0);
+      assert.equal(metric.row,0);
+      assert.deepEqual(metric.y,["sample_count"]);
+      console.log("Desktop SDK, SQL, streaming, bound IUI metric and answer reference passed");
+      // Exercise the staged service and formatter, without any development dependencies.
+      const index=(await api(path+"/results?summary=true")).results;
+      assert.deepEqual(index.map(item=>item.id),[results[0].id]);
+      assert.equal(index[0].label,"样本统计");
+      assert.equal(index[0].columns[0].displayName,"样本总数");
+      const sorted=await api("/v1/results/"+index[0].id+"?sortIndex=0&direction=desc");
+      assert.deepEqual(sorted.rowIndices,[0]);
+      assert.equal(sorted.columns[0].name,"sample_count");
+      assert(!("sql" in index[0]) && !("preview" in index[0]));
+      const headers={Authorization:"Bearer "+token};
+      const csv=await fetch(base+"/v1/results/"+index[0].id+"/data.csv",{headers});
+      assert.equal(csv.status,200);
+      assert.equal(csv.headers.get("x-result-truncated"),"none");
+      assert.deepEqual((await csv.text()).trim().split(/\r?\n/),["sample_count",String(expected)]);
+      const {artifact}=await api(path+"/diagrams","POST",{kind:"timing",task_id:task.id},201);
+      const report=await fetch(base+path+"/diagrams/"+artifact.id+"/html",{headers});
+      assert.equal(report.status,200);
+      assert.match(await report.text(),/<button[^>]+data-sql-toggle/);
+      console.log("Desktop result index, CSV contents and packaged offline SQL preview passed");
       // Replaying a completed task must not notify again. A background task with
       // no SSE connection still notifies, while a cancelled queued task does not.
       const replay=await fetch(base+events_url,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(5000)});

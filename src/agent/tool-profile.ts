@@ -1,28 +1,24 @@
-import { z } from "zod";
-import { Dashboard } from "../presentation/spec.js";
 import type { AnalysisPlan } from "./analysis-workflow.js";
 
 // This is a projection of the already-authorized catalog, not an authorization mechanism.
 export const TOOL_GROUPS = ["compute", "visuals", "management"] as const;
 export type ToolGroup = typeof TOOL_GROUPS[number];
 const compute = new Set(["result_compute", "result_transform"]);
-const visuals = new Set(["analysis_diagram", "erd_create", "chart_create"]);
-const edits = new Set(["job_cancel", "chart_archive", "chart_revise", "snapshot_create", "snapshot_drop"]);
-const management = new Set([...edits, "job_get", "chart_list", "snapshot_list"]);
-const readyOnly = new Set(["analysis_review", "presentation_publish", "execute_code"]);
+const visuals = new Set(["analysis_diagram", "erd_create"]);
+const edits = new Set(["job_cancel", "snapshot_create", "snapshot_drop"]);
+const management = new Set([...edits, "job_get", "snapshot_list"]);
+const readyOnly = new Set(["execute_code"]);
 
 // Retain specialized operations without an equivalent, including source-side datasets.
 const coreRegistration = new Set([
-  "analysis_plan", "analysis_review", "ask_user", "session_info", "data_discover", "object_describe", "data_profile",
-  "query_execute", "query_explain", "result_read", "result_transform", "skill_load", "workspace_list", "execute_code", "presentation_publish",
+  "analysis_plan", "ask_user", "session_info", "data_discover", "object_describe", "data_profile",
+  "query_execute", "query_explain", "result_read", "result_transform", "skill_load", "workspace_list", "execute_code",
   ...visuals, ...edits, "dataset_create", "dataset_list", "dataset_drop",
 ]);
 
 export function selectModelTools<T extends { name: string }>(authorized: readonly T[], core: boolean): T[] {
   return core ? authorized.filter(tool => coreRegistration.has(tool.name)) : [...authorized];
 }
-
-const dashboard = z.toJSONSchema(z.strictObject({ dashboard: Dashboard }), { io: "input" });
 
 /** Explicit groups expire after three idle model turns; implicit capabilities depend on state. */
 export class ToolLeases {
@@ -45,8 +41,6 @@ export interface Projection {
   plan?: AnalysisPlan;
   reviewed: boolean;
   saved: boolean;
-  interactive?: boolean;
-  proposing?: boolean;
   workerUnavailable?: boolean;
   groups: ReadonlySet<ToolGroup>;
 }
@@ -54,42 +48,24 @@ export interface Projection {
 /** Always keep clarification, scope, result reading, discovery and the group selector available. */
 export function projectTools<T extends { name: string; parameters: unknown; description: string }>(tools: readonly T[], state: Projection): T[] {
   const ready = state.plan?.scope_status === "ready";
-  const visual = ready && (state.plan?.delivery === "chart" || state.plan?.delivery === "report");
   return tools.filter(({ name }) => {
+    if (name === "analysis_review") return false; // ignore stale declarations in restored sessions
     if ((state.compact || state.lean) && !ready && readyOnly.has(name)) return false;
     if (!state.lean) return true;
     if (state.workerUnavailable && compute.has(name)) return false;
     if (management.has(name)) return state.groups.has("management");
     if (compute.has(name)) return state.saved || ready || state.groups.has("compute");
-    if (visuals.has(name)) return state.groups.has("visuals") || visual || (state.saved && name === "chart_create");
-    if (name === "presentation_publish") return state.groups.has("visuals") || visual || state.reviewed || state.interactive;
+    if (visuals.has(name)) return state.groups.has("visuals");
     return true;
-  }).map(tool => {
-    if (tool.name === "analysis_plan" && !state.proposing) {
-      const schema = tool.parameters as { properties?: Record<string, unknown> };
-      if (schema?.properties?.visualization) {
-        const { visualization, ...properties } = schema.properties;
-        return { ...tool, parameters: { ...schema, properties } };
-      }
-    }
-    if (state.lean && !state.reviewed && tool.name === "presentation_publish") {
-      // Only the grouped shorthand is legal before a review. Do not weaken the tool validator.
-      return { ...tool, parameters: dashboard, description: "Publish one interactive view. Use dashboard.trend without kind for brushable additive daily totals, preceding period and contributions. Otherwise one unique row per group, omit kind for auto. Includes review of selected zero-based rows. For filterable details, repeated dates, multiple metrics or limited evidence call analysis_review first to unlock custom components." };
-    }
-    if (state.interactive && tool.name === "analysis_review") {
-      return { ...tool, description: "For this interactive request, after reviewing exact displayed cells call presentation_publish with components before answering. " + tool.description };
-    }
-    return tool;
   });
 }
 
 export function leanGuidance(names: ReadonlySet<string>) {
   return [
     "Call only currently offered tools. session_info(tool_group=compute|visuals|management) reveals that group for three idle turns.",
-    "Saved results or a ready plan reveal local compute. For standalone plots use chart_create. Request visuals for diagrams.",
-    names.has("presentation_publish") && "For interactive views and canvases, a ready chart/report or interactive plan reveals presentation_publish. Review first for custom components.",
+    "Saved results or a ready plan reveal local compute. Request visuals only for schema and provenance diagrams.",
     names.has("execute_code") && "Python requires a ready plan.",
-    "Never add a plan for a simple lookup just to unlock tools. Budget is included in tool replies. Request management for snapshot edits, chart edits or explicit job actions."
+    "Never add a plan for a simple lookup just to unlock tools. Request management for snapshot edits or explicit job actions."
   ].filter(Boolean).join("\n");
 }
 

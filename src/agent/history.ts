@@ -55,7 +55,8 @@ export class HistoryStore {
         const check = checkAnalysisAnswer(task.analysis_plan, task.analysis_review, task.answer);
         if (!check.ok && check.kind !== "scope") task.error = describeTaskError({ ...task.error, review: reviewProblem(check) });
       }
-      if (task.error && (!task.error.category || !task.error.title)) task.error = describeTaskError(task.error);
+      if (task.error && (!task.error.category || !task.error.title || task.error.code === "VIEW_INCOMPLETE"))
+        task.error = describeTaskError(task.error);
       this.tasks.set(task.id, record);
       const events = this.listEvents(task.id);
       if (task.status === "waiting_for_user") {

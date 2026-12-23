@@ -23,9 +23,12 @@ export interface SharedProfileMetadata {
   version: number;
 }
 
-export const SaveProfileRequest = z.object({
-  connection: ConnectionConfig,
+export const ProfileMetadata = z.object({
+  edit: z.object({ id: z.string().min(1), name: z.string() }).optional(),
   group: z.string().trim().max(60).optional(),
+});
+export const SaveProfileRequest = ProfileMetadata.extend({
+  connection: ConnectionConfig,
   /** Keep password / SSH credentials with the profile. Requires DATA_AGENT_PROFILE_SECRET_KEY. */
   rememberSecret: z.boolean().optional().default(false),
 });
@@ -55,6 +58,8 @@ interface StoredProfile {
   config?: Record<string, unknown>;
   /** `v1:<iv>:<tag>:<ciphertext>` for legacy secrets; v2 for the entire account connection. */
   secret?: string;
+  /** Only a rename retains the MCP revision. Bound to the exact replacement ciphertext. */
+  sealedRevision?: string;
   updatedAt: string;
   shared?: SharedProfileMetadata;
 }
@@ -194,12 +199,19 @@ export class ProfileStore {
       ? ConnectionConfig.parse(this.readConnection(record)) : undefined);
   }
 
-  /** Opaque binding to the saved account connection. Each save uses a fresh IV, even if
-   * the original credentials are restored. Moving a profile to another group keeps it. */
+  /** Full credential saves always start a new revision, even when restoring old values. */
   connectionRevision(owner: string, id: string): string | undefined {
     const record = this.profiles.find(profile => profile.owner === owner && profile.id === id);
-    return record && this.isAccount(record) && record.secret
-      ? createHash("sha256").update(record.secret).digest("hex") : undefined;
+    if (!record || !this.isAccount(record) || !record.secret) return undefined;
+    const current = createHash("sha256").update(record.secret).digest("hex");
+    if (!record.sealedRevision) return current;
+    // A credential write by an older app may have kept the metadata but replaced the secret.
+    // A stale or invalid receipt must never carry an earlier grant to different credentials.
+    try {
+      const [bound, revision] = this.decrypt(record.sealedRevision, record).split(":");
+      if (bound === current && revision && /^[0-9a-f]{64}$/.test(revision)) return revision;
+    } catch { /* An unreadable receipt cannot preserve an old grant. */ }
+    return current;
   }
 
   /**
@@ -218,18 +230,31 @@ export class ProfileStore {
     }
     hop.hostFingerprint = fingerprint;
     const next = { ...existing, updatedAt: new Date().toISOString() };
-    if (this.isAccount(next)) next.secret = this.encrypt(JSON.stringify(config), next);
-    else next.config = config;
+    if (this.isAccount(next)) {
+      delete next.sealedRevision;
+      next.secret = this.encrypt(JSON.stringify(config), next);
+    } else next.config = config;
     this.replace(existing, next);
     return this.view(next);
   }
 
-  /** Saves or replaces a profile. `rememberSecret` controls legacy profiles only. */
-  save(owner: string, name: string, connection: ConnectionConfig, rememberSecret: boolean, group?: string): ProfileView {
+  private editTarget(owner: string, currentName: string, edit?: SaveProfileRequest["edit"]) {
     if (owner === SHARED_OWNER) throw new AppError("FORBIDDEN", "Use the shared asset administration API");
+    const existing = this.find(owner, currentName);
+    if (edit && !existing) throw new AppError("NOT_FOUND", "找不到原连接，请刷新后重试");
+    if (edit && existing?.id !== edit.id) throw new AppError("ASSET_CHANGED", "原连接已更改，请刷新后重试");
+    const name = edit?.name ?? currentName;
     if (!PROFILE_NAME.test(name)) {
       throw new AppError("PROFILE_NAME_INVALID", '连接名称限 1–60 个字，支持中文、字母、数字、空格和 . _ : -');
     }
+    if (currentName !== name && this.find(owner, name)) throw new AppError("INVALID_INPUT", "已存在同名连接，请更换名称");
+    return { existing, name };
+  }
+
+  /** Saves or replaces a profile. `rememberSecret` controls legacy profiles only. */
+  save(owner: string, currentName: string, connection: ConnectionConfig, rememberSecret: boolean, group?: string,
+    edit?: SaveProfileRequest["edit"]): ProfileView {
+    const { existing, name } = this.editTarget(owner, currentName, edit);
     if (Boolean(connection.ssl?.cert) !== Boolean(connection.ssl?.key))
       throw new AppError("INVALID_INPUT", "请同时提供 TLS 客户端证书和私钥");
     if (connection.ssh && connection.proxy)
@@ -247,7 +272,6 @@ export class ProfileStore {
       );
     }
 
-    const existing = this.find(owner, name);
     if (!existing && this.profiles.filter((profile) => profile.owner === owner).length >= this.max) {
       throw new AppError(
         "PROFILE_LIMIT_REACHED",
@@ -267,9 +291,10 @@ export class ProfileStore {
     return this.view(record);
   }
 
-  remove(owner: string, name: string): void {
+  remove(owner: string, name: string, expectedId?: string): void {
     const profile = this.find(owner, name);
     if (!profile) throw new AppError("NOT_FOUND", `Connection profile "${name}" not found`);
+    if (expectedId !== undefined && profile.id !== expectedId) throw new AppError("ASSET_CHANGED", "原连接已更改，请刷新后重试");
     this.commit(this.profiles.filter((entry) => entry !== profile));
   }
 
@@ -286,18 +311,30 @@ export class ProfileStore {
     return members.length;
   }
 
-  /**
-   * Moves one profile to another group without rewriting its connection: re-saving the whole
-   * connection just to change `group` would drop credentials the form does not know about.
-   */
+  /** A metadata change never takes credentials from the editor. */
   setGroup(owner: string, name: string, group?: string): ProfileView {
-    const existing = this.find(owner, name);
-    if (!existing) throw new AppError("NOT_FOUND", `Connection profile "${name}" not found`);
-    const next: StoredProfile = { ...existing, updatedAt: new Date().toISOString() };
+    return this.updateMetadata(owner, name, { group });
+  }
+
+  updateMetadata(owner: string, currentName: string, changes: z.infer<typeof ProfileMetadata>): ProfileView {
+    const { existing, name } = this.editTarget(owner, currentName, changes.edit);
+    if (!existing) throw new AppError("NOT_FOUND", `Connection profile "${currentName}" not found`);
+    const next: StoredProfile = { ...existing, name, updatedAt: new Date().toISOString() };
+    if (name !== currentName && this.isAccount(existing)) {
+      // Account credentials authenticate the name. Keep the existing on-disk format and
+      // bind the original connection to its new name in the same atomic write.
+      next.secret = this.encrypt(JSON.stringify(this.readConnection(existing)), next);
+      const revision = this.connectionRevision(owner, existing.id);
+      if (!revision) throw new AppError("ASSET_CHANGED", "连接已失效，请刷新后重试");
+      const bound = createHash("sha256").update(next.secret).digest("hex");
+      next.sealedRevision = this.encrypt(bound + ":" + revision, next);
+    }
+    const group = changes.edit && changes.group === undefined ? existing.group : changes.group;
     if (group) next.group = group;
     else delete next.group;
+    const view = this.view(next);
     this.replace(existing, next);
-    return this.view(next);
+    return view;
   }
 
   /** Full connection for a session/test call, with stored secrets merged back in. */

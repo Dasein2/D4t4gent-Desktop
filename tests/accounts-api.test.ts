@@ -38,7 +38,7 @@ test("account cookies isolate profiles and history, and saved credentials suppor
     const id = opts.sessionId ?? `sess_fixture${opened.length}`;
     return { id, engineProfile: getProfile("postgres"), capabilitiesView: capabilities, scopesView: ["public"],
       expiresAt: new Date(Date.now() + 60_000), touch() {}, close: async () => {}, cancel: async () => true,
-      snapshot: () => ({ session_id: id, database: "analytics", status: "ready", capabilities, queries: { used: 0, limit: 60 } }),
+      snapshot: () => ({ session_id: id, database: "analytics", status: "ready", capabilities, queries: { used: 0 } }),
     } as any;
   };
   async function start() {
@@ -146,11 +146,24 @@ test("account cookies isolate profiles and history, and saved credentials suppor
     assert.deepEqual((await call("/sessions", 200, { cookie: bob })).data.sessions, []);
     const duplicatePath = "/connections/profiles/analytics-copy";
     await call(duplicatePath, 200, { cookie: admin, method: "PUT", body: { connection } });
+    const rename = { method: "PATCH", cookie: admin, body: { edit: { id: saved.id, name: "日常报表" } } };
+    await call(profilePath, 404, { ...rename, cookie: bob });
+    await call(duplicatePath, 409, rename);
+    await call(profilePath, 400, { ...rename, body: { edit: { id: saved.id, name: "analytics-copy" } } });
+    await call(profilePath, 400, { ...rename, body: { edit: { id: saved.id, name: "" } } });
+    assert.deepEqual((await call("/connections", 200, { cookie: admin })).data.profiles.map((p: { name: string }) => p.name),
+      ["analytics", "analytics-copy"]);
     assert.deepEqual(await sessionProfiles(), { [session.session_id]: saved.id, [direct]: undefined });
     await call(duplicatePath, 204, { cookie: admin, method: "DELETE" });
     assert.equal(opened.length, openCount, "listing history must not connect to the database");
     await call(`/sessions/${direct}/reconnect`, 409, { cookie: admin, method: "POST" });
     await call(profilePath, 200, { cookie: admin, method: "PUT", body: { profile: "analytics", session_id: direct } });
+    const renamed = (await call(profilePath, 200, rename)).data.profile;
+    assert.equal(renamed.id, saved.id);
+    assert.equal(renamed.name, "日常报表");
+    assert.equal(renamed.group, "数据分析");
+    assert.doesNotMatch(JSON.stringify(renamed), /fixture-db-password|fixture-ssh-private-key/);
+    await call(profilePath, 404, rename);
     await stop();
     config.adminPassword = undefined;
     await start();
@@ -160,6 +173,12 @@ test("account cookies isolate profiles and history, and saved credentials suppor
     await call(path + "/reconnect", 200, { cookie: admin, method: "POST" });
     await call(`/sessions/${direct}/reconnect`, 200, { cookie: admin, method: "POST", body: {} });
     assert.deepEqual(opened.at(-1), connection);
+    const restored = (await call("/connections/profiles/" + encodeURIComponent(renamed.name), 200, {
+      cookie: admin, method: "PUT", body: { profile: renamed.name, edit: { id: saved.id, name: saved.name }, group: "归档" },
+    })).data.profile;
+    assert.equal(restored.id, saved.id);
+    assert.equal(restored.group, "归档");
+    assert.deepEqual(service!.profiles.connectionById(adminOwner, restored.id), connection);
     const moved = { ...connection, ssh: { hops: [{ ...connection.ssh!.hops[0]!, host: "changed-hop.internal" }] } };
     const replaced = (await call(profilePath, 200, { cookie: admin, method: "PUT", body: { connection: moved } })).data.profile;
     assert.equal(replaced.id, saved.id);
@@ -168,6 +187,8 @@ test("account cookies isolate profiles and history, and saved credentials suppor
     await call(profilePath, 204, { cookie: admin, method: "DELETE" });
     const recreated = (await call(profilePath, 200, { cookie: admin, method: "PUT", body: { connection } })).data.profile;
     assert.notEqual(recreated.id, saved.id);
+    await call(profilePath + "?id=" + saved.id, 409, { cookie: admin, method: "DELETE" });
+    await call(profilePath, 409, rename);
     assert.equal((await call(path + "/reconnect", 409, { cookie: admin, method: "POST" })).data.error.code, "RECONNECT_PROFILE_REQUIRED");
     await call(path + "/reconnect", 200, { cookie: admin, method: "POST", body: { profile: "analytics" } });
     await call("/auth/logout", 204, { cookie: admin, method: "POST" });

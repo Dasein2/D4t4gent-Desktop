@@ -514,18 +514,33 @@ export function initAssets({ list, search, toggle, groupButton, onCreateSession,
           const title = sessionTitle(session);
           const status = { ready: "已连接", unavailable: "连接不可用", closed: "已关闭", expired: "已过期" }[session.status] || "历史会话";
           const isRunning = Boolean(session.current_task_id);
+          const stopping = isRunning && session.cancelling_task_id === session.current_task_id;
+          const waiting = isRunning && session.tasks?.some(t => t.id === session.current_task_id && t.status === "waiting_for_user");
           const isSelected = session.session_id === selected;
           const hasUnread = !isSelected && !isRunning && unreadSessions.has(session.session_id);
-          open.title = `${title} · ${status}${isRunning ? " · 运行中" : ""}${hasUnread ? " · 有新消息" : ""}`;
+          open.title = `${title} · ${status}${stopping ? " · 正在取消" : waiting ? " · 等待确认" : isRunning ? " · 运行中" : ""}${hasUnread ? " · 有新消息" : ""}`;
           const dot = element("span", "asset-status");
           dot.dataset.ready = String(session.status === "ready");
           const date = new Date(sessionTime(session));
           const taskIndicator = element("span", "asset-task-indicator");
-          if (isRunning) {
+          if (stopping) {
+            taskIndicator.textContent = "■";
+            taskIndicator.title = "正在取消，等待任务停止";
+            taskIndicator.setAttribute("aria-label", "正在取消");
+          } else if (waiting) {
+            taskIndicator.classList.add("asset-waiting");
+            taskIndicator.textContent = "待确认";
+            taskIndicator.setAttribute("aria-label", "等待确认");
+          } else if (isRunning) {
+            taskIndicator.setAttribute("aria-label", "分析进行中");
             const spinner = element("span", "asset-spinner");
             taskIndicator.append(spinner);
           } else if (hasUnread) {
+            const last = session.tasks?.at(-1)?.status;
+            const issue = last === "failed" || last === "incomplete";
+            taskIndicator.setAttribute("aria-label", issue ? "分析有异常，未读" : "有新消息");
             const idleDot = element("span", "asset-task-idle");
+            if (issue) idleDot.classList.add("asset-task-issue");
             taskIndicator.append(idleDot);
           }
           open.append(dot, element("span", "asset-label", title), element("span", "asset-date", isNaN(date.valueOf()) ? "" : dateFormat.format(date)), taskIndicator);

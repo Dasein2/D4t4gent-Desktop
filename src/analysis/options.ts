@@ -9,7 +9,6 @@ export interface AnalysisOptions {
   maxLocalBytes: number;
   maxSessionBytes: number;
   retentionDays: number;
-  maxSeries: number;
   masking: Array<{ column: string; mode: "partial" | "hash" | "deny" }>;
 }
 
@@ -24,7 +23,6 @@ export const DEFAULT_ANALYSIS: AnalysisOptions = {
   maxLocalBytes: 64 * 1024 * 1024,
   maxSessionBytes: 1024 * 1024 * 1024,
   retentionDays: 0,
-  maxSeries: 30,
   masking: [],
 };
 

@@ -156,7 +156,7 @@ function previewDocument(html, theme, enableFollowUp) {
   return html.replace(/<\/body>/i, () => sync + "</body>");
 }
 
-export function createDiagramViewer({ api, state, authHeaders, openResult, openRef, renderChart, onCreated, onFollowUp }) {
+export function createDiagramViewer({ api, state, authHeaders, openResult, openRef, onCreated, onFollowUp }) {
   let current;
   function launch(session, kind, load, choices) {
     if (!session) return;
@@ -215,18 +215,12 @@ export function createDiagramViewer({ api, state, authHeaders, openResult, openR
     }, { once: true });
     dialog.showModal();
 
-    function openChart(chartId) {
-      const figure = make("dialog", "diagram-figure");
-      figure.setAttribute("aria-label", "来源图表");
-      const header = make("header", "diagram-header"), dismiss = button("关闭");
-      header.append(make("h2", "", "来源图表"), dismiss);
-      const content = make("div", "diagram-figure-content");
-      figure.append(header, content);
-      document.body.append(figure);
-      dismiss.onclick = () => figure.close();
-      figure.addEventListener("close", () => figure.remove(), { once: true });
-      figure.showModal();
-      void renderChart(content, chartId);
+    // Historical chart links lead to the authorized source rows, never a plotting action.
+    async function openChart(chartId) {
+      try {
+        const { artifact } = await api("/v1/artifacts/" + encodeURIComponent(chartId));
+        if (dialog.open && artifact.source?.result_id) await openResult(artifact.source.result_id);
+      } catch { status.textContent = "原始结果暂不可用。"; }
     }
 
     function evidencePanel(artifact) {

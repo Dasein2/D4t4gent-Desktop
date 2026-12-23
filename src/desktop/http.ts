@@ -6,8 +6,9 @@ import express from "express";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { SELECTABLE_MODEL_APIS } from "../agent/model-apis.js";
+import { tableFilter } from "./workbench.js";
 
-const actions = ["hide", "minimize", "maximize", "drag", "quit", "restore", "locations"];
+const actions = ["hide", "minimize", "maximize", "drag", "quit", "restore", "locations", "open-exports"];
 const windowSpec = z.object({
   kind: z.enum(["analysis", "table", "query"]),
   sessionId: z.string().min(1).max(160).optional(),
@@ -16,7 +17,7 @@ const windowSpec = z.object({
   offset: z.number().int().min(0).max(100_000_000).optional(),
   previousOffsets: z.array(z.number().int().min(0).max(100_000_000)).max(256).optional(),
   limit: z.number().int().min(1).max(2000).optional(),
-  filters: z.array(z.object({ column: z.string(), op: z.string(), value: z.string() }).strict()).max(12).optional(),
+  filters: z.array(tableFilter).max(12).optional(),
   sort: z.array(z.object({ column: z.string(), direction: z.enum(["asc", "desc"]) }).strict()).max(6).optional(),
 }).strict();
 const assets = ["desktop.js", "desktop.css"] as const;
@@ -122,7 +123,7 @@ export async function createDesktopApp(config: AppConfig, windowAction: (name: s
     const nonce = crypto.randomUUID().replaceAll("-", "");
     res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-" + nonce +
       "'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; " +
-      "object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+      "object-src 'none'; frame-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     res.type("html").send(index.replaceAll("D4_NONCE", nonce));
   });
   for (const asset of assets) {
@@ -131,9 +132,12 @@ export async function createDesktopApp(config: AppConfig, windowAction: (name: s
   }
   // The first window can paint before loading Pi and the database drivers. These
   // assets are read from the packaged web tree only, never the writable profile.
-  shell.get(/^\/(?:[\w-]+\.(?:js|css)|brand\/[\w-]+\.(?:svg|png|ico)|vendor\/echarts\.min\.js|presentation\/[\w.-]+\.js)$/, async (req,res) => {
+  shell.get(/^\/(?:[\w-]+\.(?:js|css)|brand\/[\w-]+\.(?:svg|png|ico)|presentation\/(?:index|desktop-editor|desktop-format|interactive-worker|web-worker|iui|iui-icons|bound-charts)\.js)$/, async (req,res) => {
     try {
       const url = new URL(req.path.slice(1).replace(/^presentation\//,"presentation/dist/"), webRoot);
+      if (/^\/presentation\/(?:interactive|web)-worker\.js$/.test(req.path)) {
+        res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'");
+      }
       const bytes = await readFile(url);
       res.type(req.path.slice(req.path.lastIndexOf(".")+1)).send(bytes);
     } catch { res.status(404).end(); }

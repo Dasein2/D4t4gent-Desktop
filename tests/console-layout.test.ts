@@ -49,10 +49,9 @@ test("the connection dialog picks an existing group instead of free text, and th
   assert.match(html, /method: "PATCH", body: \{ group: target \}/);
 });
 
-test("chart dashboard keeps its close header fixed while only the chart list scrolls", () => {
-  assert.match(css, /\.dashboard-dialog\.chart-dashboard \{ overflow: hidden; padding: 0; \}/);
-  assert.match(css, /\.dashboard-header\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*z-index:\s*3/);
-  assert.match(css, /\.dashboard-body\s*\{[^}]*overflow:\s*auto;[^}]*overscroll-behavior:\s*contain/);
+test("the only visualization request control is the one-turn composer toggle", () => {
+  assert.match(css, /#btnVisualPlan\[aria-pressed="true"\]/);
+  assert.doesNotMatch(css, /\.dashboard-dialog\.chart-dashboard/);
 });
 
 test("both rails resize from their seam without collapsing", () => {
@@ -325,7 +324,7 @@ test("opening a session no longer fetches result shortcuts for the transcript", 
     assert.equal(options.preventScroll, true); focused = index;
   } }));
   const context = createContext({
-    sessionViewVersion: 0, pendingSessionId: null,
+    AbortController, sessionViewVersion: 0, pendingSessionId: null,
     state: { unreadSessions: new Set(), sessionId: null, sessionReady: false, taskId: null },
     $: () => ({ querySelectorAll: () => replies }), setAnalysisStatus() {}, setMobilePanel() {}, composer: { update() {} },
     api: async (path: string) => { paths.push(path); return path.endsWith("/tasks") ? { tasks: [] } : { session: { session_id: "sess_open" } }; },
@@ -343,7 +342,7 @@ test("failed session switches surface both titles and require retry or confirmat
   const state = { sessionId: "s1", session: current, unreadSessions: new Set(), sessions: [current, { session_id: "s2", title: "二月" }] };
   const elements: Record<string, any> = {};
   const context = createContext({
-    state, sessionViewVersion: 0, pendingSessionId: null, sessionTitle: (s: any) => s.title,
+    state, AbortController, sessionViewVersion: 0, pendingSessionId: null, sessionTitle: (s: any) => s.title,
     $: (id: string) => elements[id] ??= { focus() {} }, setAnalysisStatus() {}, setMobilePanel() {},
     composer: { update() {} }, api: async () => { throw new Error("offline"); },
   });
@@ -360,31 +359,10 @@ test("failed session switches surface both titles and require retry or confirmat
   assert.equal(elements.sessionFailure.hidden, true);
 });
 
-test("late charts follow live output and preserve completed-answer anchors", async () => {
-  const charts = await readFile(new URL("../web/charts.js", import.meta.url), "utf8");
-  const source = charts.slice(charts.indexOf("  async function renderArtifactInto("), charts.indexOf("  function artifactTable("));
-  for (const { nearBottom, followBottom } of [
-    { nearBottom: true, followBottom: true },
-    { nearBottom: false, followBottom: true },
-    { nearBottom: true, followBottom: false },
-  ]) {
-    const initialScrollTop = nearBottom ? 600 : 100;
-    let height = 1000, scrollTop = initialScrollTop;
-    let resolve!: (value: unknown) => void;
-    const messages = {
-      get scrollHeight() { return height; }, clientHeight: 400,
-      get scrollTop() { return scrollTop; }, set scrollTop(value: number) { scrollTop = value; },
-    };
-    const host = { isConnected: true, querySelector: () => null, appendChild() {}, closest: () => messages };
-    const context = createContext({
-      host, followBottom, document: { createElement: () => ({ dataset: {}, replaceWith() { height += 300; } }) },
-      api: () => new Promise((done) => { resolve = done; }), buildChartCard: () => ({}),
-    });
-    runInContext(source, context);
-    const pending = runInContext('renderArtifactInto(host, "art_history", { followBottom })', context);
-    resolve({ artifact: { id: "art_history" } }); await pending;
-    assert.equal(scrollTop, nearBottom && followBottom ? 1300 : initialScrollTop);
-  }
+test("history requests a program only for a published surface", async()=>{
+  const source=await readFile(new URL("../web/answer-surface.js",import.meta.url),"utf8");
+  assert.match(source,/if \(!task.surface_id/);
+  assert.doesNotMatch(source,/renderArtifactInto/);
 });
 
 function titleHarness() {
@@ -519,7 +497,7 @@ test("a citation reopens the evidence rail only where the rail starts folded", a
   const workbench = await readFile(new URL("../web/workbench.js", import.meta.url), "utf8");
   const html = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
   assert.match(workbench, /function revealEvidence\(evidence = "results"\) \{\s*if \(window\.innerWidth >= 1002 && window\.innerWidth < 1280\) revealTab\("evidence", evidence\);/);
-  assert.match(workbench, /revealEvidence,\s*\n\s*updateBudget/);
+  assert.match(workbench, /revealEvidence,\s*\n\s*updateUsage/);
   assert.match(html, /workbench\.revealEvidence\?\.\(\)/);
 });
 

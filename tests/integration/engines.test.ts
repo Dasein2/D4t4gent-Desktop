@@ -47,8 +47,6 @@ function testApp(dataDir: string): AppConfig {
     env: "development",
     model: { provider: "openai", modelId: "gpt-5.2", thinkingLevel: "medium" },
     budgets: {
-      maxTurns: 5,
-      maxQueries: 20,
       taskTimeoutMs: 60_000,
       queryTimeoutMs: 15_000,
       maxResultRows: 10_000,
@@ -56,8 +54,6 @@ function testApp(dataDir: string): AppConfig {
       cellChars: 200,
       maxResultBytes: 8 * 1024 * 1024,
       maxDatasets: 10,
-      maxChartRows: 5_000,
-      maxChartCells: 3_600,
       maxArtifactsPerTask: 12,
     },
   };
@@ -344,12 +340,11 @@ for (const [label, engine, dsn] of suites) {
       });
     });
 
-    it("enforces the query budget", async () => {
+    it("counts queries without stopping at 60", async () => {
       await withSession(engine, dsn!, async (session) => {
-        for (let index = 0; index < 3; index += 1) await session.query("SELECT 1");
+        for (let index = 0; index < 61; index += 1) await session.query("SELECT 1");
         const snapshot = session.snapshot();
-        assert.equal(snapshot.queries.used, session.capabilitiesView.features.explain ? 6 : 3);
-        assert.equal(snapshot.queries.limit, 20);
+        assert.deepEqual(snapshot.queries, { used: session.capabilitiesView.features.explain ? 122 : 61 });
       });
     });
   });

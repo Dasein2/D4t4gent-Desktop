@@ -6,13 +6,22 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzip as compress } from "node:zlib";
 import { AppError } from "../errors.js";
-import { stableStringify } from "./charts.js";
+/** Deterministic JSON, so an identical spec always hashes to the same value. */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(",")}}`;
+}
 import { diagramReaderHtml } from "./diagram-reader.js";
 import { reportHtml } from "./task-report-html.js";
 import { DiagramId, type DiagramArtifact, type DiagramDraft, type DiagramKind } from "./diagram-types.js";
 
 const runtime = fileURLToPath(new URL("../../vendor/archify/bin/archify.mjs", import.meta.url));
-const figuresRuntime = fileURLToPath(new URL("../../vendor/diagram-figures.mjs", import.meta.url));
+const sqlRuntime = fileURLToPath(new URL(import.meta.url.endsWith(".ts")
+  ? "../../web/presentation/report-format.mjs" : "./report-format.cjs", import.meta.url));
 const maxHtmlBytes = 6 * 1024 * 1024;
 const slots = 2;
 const maxPending = 12;
@@ -50,7 +59,7 @@ function childEnvironment(cwd: string): NodeJS.ProcessEnv {
 }
 
 function run(executable: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number }) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     const windows = process.platform === "win32";
     const child = spawn(executable, args, { cwd: options.cwd, env: options.env, windowsHide: true, detached: !windows,
       stdio: ["ignore", "pipe", "ignore"] });
@@ -80,7 +89,7 @@ function run(executable: string, args: string[], options: { cwd: string; env: No
     child.once("error", error => { clearTimeout(timer); reject(error); });
     child.once("close", code => {
       clearTimeout(timer);
-      if (code === 0 && !stopped) resolve();
+      if (code === 0 && !stopped) resolve(Buffer.concat(output).toString("utf8"));
       else reject(Object.assign(new Error("Diagram child failed"), { killed: timedOut, stdout: Buffer.concat(output).toString("utf8") }));
     });
   });
@@ -145,7 +154,7 @@ export class DiagramRenderer {
   }
 
   async create(sessionId: string, kind: DiagramKind, draft: DiagramDraft) {
-    const id = `dia_${hash(stableStringify({ revision: draft.type === "report" ? "task-report-1" : revision, kind, draft })).slice(0, 32)}`;
+    const id = `dia_${hash(stableStringify({ revision: draft.type === "report" ? (draft.source.outputs ? "task-report-2" : "task-report-1") : revision, kind, draft })).slice(0, 32)}`;
     const destination = join(this.directory(sessionId), id);
     const previous = await this.metadata(destination);
     if (previous) return previous;
@@ -199,33 +208,23 @@ export class DiagramRenderer {
       let body: string;
       if (draft.type === "report") {
         if (kind === "brief") await writeFile(join(stage, "source.bundle.json"),
-          serialized({ report: draft.source, figures: draft.figures ?? [] }), { mode: 0o600 });
-        body = reportHtml(draft.source, draft.title, draft.links);
+          serialized({ report: draft.source, figures: [] }), { mode: 0o600 });
+        let report = draft.source;
+        if (report.outputs?.some(row => row.sql && !row.shortened)) {
+          try {
+            const text = await run(process.execPath, ["--max-old-space-size=96", sqlRuntime], { ...child, timeout: 3000 });
+            const formatted: unknown[] = JSON.parse(text);
+            report = { ...report, outputs: report.outputs.map((row, i) =>
+              typeof formatted[i] === "string" ? { ...row, formattedSql: formatted[i] } : row) };
+          } catch { /* Original SQL remains readable even if the preview times out. */ }
+        }
+        body = reportHtml(report, draft.title, draft.links);
       } else {
         if (draft.type === "explainer") await writeFile(join(stage, "source.bundle.json"),
-          serialized({ markdown: draft.source, attachments: draft.attachments ?? {}, figures: draft.figures ?? [] }), { mode: 0o600 });
+          serialized({ markdown: draft.source, attachments: draft.attachments ?? {}, figures: [] }), { mode: 0o600 });
         await run(process.execPath, [runtime, "deliver", draft.type, input, "diagram.html", "--quality", "standard", "--json", "--no-update-notice"], child);
         if ((await stat(html)).size > maxHtmlBytes) throw new AppError("ARTIFACT_LIMIT_REACHED", "分析图超出体积上限，请缩小范围");
         body = diagramReaderHtml(await readFile(html, "utf8"));
-      }
-      if (draft.figures?.length) {
-        await writeFile(join(stage, "figures.json"), JSON.stringify(draft.figures), { mode: 0o600 });
-        let rendered: Array<{ title: string; svg: string }> = [];
-        try {
-          await run(process.execPath, [figuresRuntime], { ...child, timeout: 6_000 });
-          rendered = JSON.parse(await readFile(join(stage, "figures.rendered.json"), "utf8"));
-        } catch (error) {
-          if (draft.type !== "report") throw error;
-        }
-        const gallery = rendered.map(figure => `<figure style="margin:0"><figcaption style="font-weight:600;margin-bottom:.6rem">${escape(figure.title)}</figcaption><img style="display:block;width:100%;border:1px solid #dae3ed;border-radius:12px;background:#fff" alt="${escape(figure.title)}" src="data:image/svg+xml;base64,${figure.svg}"></figure>`).join("");
-        const section = `<section class="panel span12" aria-label="分析图表" style="grid-column:1/-1"><h2 style="margin-top:0">分析图表</h2><div style="display:grid;gap:1rem">${gallery}</div></section>`;
-        const anchor = /<section\b[^>]*\bid="evidence-flow"[^>]*>/i;
-        if (draft.type === "report") {
-          const include = rendered.length && Buffer.byteLength(body) + Buffer.byteLength(section) <= maxHtmlBytes;
-          body = body.replace('<div id="report-figures"></div>', () => include ? section :
-            '<p class="hint">图表未能嵌入简报，可在原会话查看来源图表。</p>');
-        } else body = anchor.test(body) ? body.replace(anchor, match => section + match) : body.replace(/<\/main>/i, () => section + "</main>");
-        await Promise.all(["figures.json", "figures.rendered.json"].map(file => rm(join(stage!, file), { force: true })));
       }
       if (Buffer.byteLength(body) > maxHtmlBytes) throw new AppError("ARTIFACT_LIMIT_REACHED", "分析图超出体积上限，请缩小范围");
       const securedHead = body.replace(/<head(\s[^>]*)?>/i, head => head + `<meta http-equiv="Content-Security-Policy" content="${documentPolicy}">`);
