@@ -8,104 +8,174 @@
 <h1 align="center">D4t4gent Desktop</h1>
 
 <p align="center">
-  用自然语言分析数据库，在桌面工作台查看图表、结果和生成它们的 SQL。<br />
-  Ask questions about your data and inspect the SQL behind each answer.
+  <strong>在自己的电脑上查表、写 SQL，用自然语言追问每一个数字。</strong><br />
+  支持 PostgreSQL、MySQL、Apache Doris 和 StarRocks。查表和写 SQL 可以跳过模型配置。
 </p>
 
 <p align="center">
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.2.0/D4t4gent-0.2.0-windows-x64-setup.exe"><strong>下载 Windows x64 v0.2.0</strong></a> ·
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.2.0">Windows 校验值</a> ·
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-macos-universal.dmg"><strong>下载 macOS 通用版 v0.1.3</strong></a> ·
-  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.1.3">Mac 校验值与 ZIP</a> ·
-  <a href="https://github.com/Dasein2/D4t4gent">自托管 Web 版</a>
+  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.2.0/D4t4gent-0.2.0-windows-x64-setup.exe"><strong>下载 Windows x64 · v0.2.0</strong></a>　·　
+  <a href="https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-macos-universal.dmg"><strong>下载 macOS 通用版 · v0.1.3</strong></a>
 </p>
 
 <p align="center">
-  <img alt="macOS 14+ Universal" src="https://img.shields.io/badge/macOS_14%2B-Universal-414141" />
-  <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-2563eb" />
-  <img alt="Read-only database access" src="https://img.shields.io/badge/source%20access-read--only-087f68" />
+  <a href="docs/windows-desktop.md#workbench"><img alt="源库只读" src="https://img.shields.io/badge/source%20access-read--only-087f68" /></a>
+  <a href="#mcp"><img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-265ddc" /></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-52525b" /></a>
 </p>
 
-连接 MySQL、PostgreSQL、Apache Doris 或 StarRocks 后，可以直接浏览源表、执行只读 SQL，也可以把指定表和业务文档授权给其他 AI 工具。使用内置 AI 分析时再配置模型。桌面版随附运行环境，无需另装 Node.js、Docker 或部署管理后台。
+<p align="center">
+  <a href="#quick-start">安装与校验</a> · <a href="#first-query">第一次查询</a> · <a href="#mcp">接入 AI 工具</a> · <a href="https://github.com/Dasein2/D4t4gent">团队自托管 Web 版</a>
+</p>
 
-> **Windows v0.2.0** 默认开启交互回答。可以展开任务步骤，在图表和明细之间切换，或对已保存的结果排序。升级前请保存 SQL 草稿，退出旧版并备份工作台数据。
->
-> Windows 安装包未签名。macOS 14 及以上的 Apple 芯片和 Intel Mac 使用同一份通用应用，仅有临时签名，未经 Developer ID 签名和 Apple 公证。请从本仓库下载并核对校验值。
+![桌面 SQL 工作台。左侧选择表，右侧按渠道汇总示例订单，在编辑器下方检查查询结果。](docs/images/desktop-query.png)
 
-[Windows v0.2.0 发行说明](docs/releases/v0.2.0.md) · [Mac 安装与快捷键](docs/macos-desktop.md) · [查表、SQL 与独立窗口](docs/windows-desktop.md#workbench) · [MCP 接入与授权](docs/windows-desktop.md#mcp)
-
-![首次设置向导中可选择四种数据库连接](docs/images/desktop-setup.jpg)
+上图中，五个渠道的订单数相同，金额却不同。接下来可以问「去掉已取消的订单，渠道排名会变吗？」再点开回答里的引用，核对结果行和 SQL。
 
 ## Table of contents
 
-[开始使用](#quick-start) · [分析与核对](#analysis) · [数据与隐私](#privacy) · [源码构建](#build) · [反馈](#contributing) · [许可](#license)
+[安装与校验](#quick-start) · [查表与分析](#first-query) · [MCP](#mcp) · [隐私与升级](#privacy) · [源码构建](#build) · [反馈](#contributing) · [许可](#license)
 
 ## Quick start
 
-**Mac v0.1.3**　按 [Mac 安装指南](docs/macos-desktop.md) 核对 DMG 或 ZIP，将 D4t4gent 拖入「应用程序」并打开。按 ⌘O 打开表，按 ⌘N 新建查询，按 ⌘↩ 执行只读 SQL。
+安装包自带本机服务和运行环境，无需另装 Node.js、数据库驱动或 Docker。请准备一个只能读取目标表或视图的数据库账号。应用不附带模型或数据库。
 
-**Windows x64 v0.2.0**
+| 系统 | 安装包 | 同名校验文件 | 使用指南 |
+| --- | --- | --- | --- |
+| Windows x64 | [v0.2.0 · EXE](https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.2.0/D4t4gent-0.2.0-windows-x64-setup.exe) | [EXE.sha256](https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.2.0/D4t4gent-0.2.0-windows-x64-setup.exe.sha256) | [安装与存储位置](docs/windows-desktop.md) |
+| macOS 14+ · Apple 芯片和 Intel | [v0.1.3 · DMG](https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-macos-universal.dmg) 或 [ZIP](https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-macos-universal.zip) | [DMG.sha256](https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-macos-universal.dmg.sha256) · [ZIP.sha256](https://github.com/Dasein2/D4t4gent-Desktop/releases/download/v0.1.3/D4t4gent-0.1.3-macos-universal.zip.sha256) | [安装与快捷键](docs/macos-desktop.md) |
 
-1. **安装**　升级前先从托盘退出旧版。运行 `D4t4gent-0.2.0-windows-x64-setup.exe`，确认安装和保存位置后选择「安装并打开」。缺少 Microsoft Edge WebView2 时，安装程序会尝试联网安装它。
-2. **选择是否配置模型**　只查表、写 SQL 或接入其他 AI 工具时，可点「稍后设置」。使用内置 AI 分析时，填写模型服务地址、模型 ID 和所需凭据。模型测试会向选定的服务发送请求。
-3. **连接数据库**　在设置向导中填写连接信息并测试。服务运行在本机时可以使用 `127.0.0.1`，局域网数据库使用当前电脑可达的地址。可选择仅连接一次。
-4. **查表或分析**　点击顶部「打开表」或双击右侧目录中的表名。按 Ctrl+N 新建查询。已配置模型时，可以单击表名查看字段，再选择「针对这张表提问」。
+**两个平台分开发版。** [Windows v0.2.0](docs/releases/v0.2.0.md) 增加了交互回答、任务步骤和已保存结果排序。本次没有发布 Mac 安装包，Mac 请使用 [v0.1.3](https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.1.3)。
 
-下载同一版本的 `.exe` 和 `.exe.sha256` 后，可以在下载目录运行以下 PowerShell 命令。结果应为 `True`。
+> Windows 安装包未签名。Mac 应用使用临时签名，未经 Developer ID 签名和 Apple 公证。请从本仓库下载并核对 SHA-256。校验值可检查文件完整性，无法确认发布者身份。系统拦截时请遵循组织的安全策略。
+
+<details>
+<summary><strong>Windows · 校验安装包并启动</strong></summary>
+
+将 EXE 和校验文件放在同一文件夹，在该目录打开 PowerShell。确认结果为 `True` 后再运行安装包。
 
 ```powershell
 $file = 'D4t4gent-0.2.0-windows-x64-setup.exe'
-$expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Split(' ')[0]
+$expected = ((Get-Content -LiteralPath "$file.sha256" -Raw).Trim() -split '\s+')[0]
 (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -eq $expected
 ```
 
-### Windows 自定义安装和存储位置
+确认安装、工作台数据、导出和缓存目录，点击「安装并打开」。缺少 Edge WebView2 时，安装程序会尝试联网安装。升级前请先[备份并退出旧版](#privacy)。
 
-安装时可以分别选择**安装位置、工作台数据、导出文件和缓存**。安装后在右上角「应用菜单 → 存储位置」可更改后三项，保存后从菜单退出应用再打开。更换工作台数据目录时请选择空文件夹，应用会在下次启动时复制数据并保留原件。更换程序目录需要重新运行安装包。详见[路径示例和迁移说明](docs/windows-desktop.md#locations)。
+</details>
 
-### 让其他 AI 工具查询工作台资产
+<details>
+<summary><strong>macOS · 校验 DMG 或 ZIP 并启动</strong></summary>
 
-从右上角「应用菜单 → MCP 服务」或已保存资产的「更多 → MCP 授权」进入。服务默认关闭。为每个工具分别创建客户端，选择表和业务文档。建议先指定一张表，选择「逐次确认」，在工作台查看 SQL 后再允许本次请求。[接入步骤和权限说明](docs/windows-desktop.md#mcp)
+在下载目录打开终端，只运行与下载文件对应的命令，确认输出为 `OK`。
 
-## Analysis
+```sh
+shasum -a 256 -c D4t4gent-0.1.3-macos-universal.dmg.sha256
+```
 
-假设订单表有 `region` 和 `amount` 两列，可以从下面的问题开始。
+```sh
+shasum -a 256 -c D4t4gent-0.1.3-macos-universal.zip.sha256
+```
 
-> 按地区统计订单数和总金额，按总金额降序排列。单独列出地区为空的订单，并用柱状图展示对比。
+打开 DMG 或在访达中解压 ZIP，把 D4t4gent 拖到「应用程序」后启动。首次启动可能需要授权访问登录钥匙串。
 
-点击「可视化」可要求本次回答带有[交互视图](docs/architecture-v2/intelligent-ui.md)。切换到明细表查看选中的地区，再打开引用核对结果行、计算口径和 SQL。来源标记只说明任务取过数据，不保证模型的结论正确。需要改变口径时，可以接着问「排除地区为空的记录后，各地区的金额占比是多少？」。
+</details>
 
-![在深色模式下检查示例订单表的字段和类型](docs/images/desktop-schema.jpg)
+<a id="first-query"></a>
 
-## Privacy
+## 从一张表开始
 
-- 分析服务在当前电脑运行，只监听本机回环地址。模型调用由你选择的服务处理。使用远程模型时，问题、表结构和部分查询结果可能会发送到该服务。
-- MCP 通过本机标准输入输出接入。外部工具可能将获准读取的结构、结果和文档发给其模型。复制的接入配置含客户端密钥，请只保存在可信工具的本机用户设置里。
-- Windows 使用 DPAPI 保护主密钥，工作台数据默认保存在 `%LOCALAPPDATA%\D4t4gent\data`。Mac 使用登录钥匙串保护主密钥，默认数据目录为 `~/Library/Application Support/D4t4gent/data`。请勿分享数据目录或删除密钥。
-- 关闭主窗口会保留后台服务。升级或卸载前，请在 Windows 托盘菜单选择「退出应用」，或在 Mac 上按 ⌘Q。
-- 预览版未随附隔离的 Python 分析运行器。详见[安装与隐私说明](docs/windows-desktop.md)。
+1. **连接数据库。** 在设置向导的模型页点「稍后设置」。填写当前电脑可访问的数据库地址，用只读账号测试连接，再选择「保存并连接」或「仅连接，不保存」。
+2. **核对字段。** 点击「打开表」或双击目录里的表，切换「数据」和「结构」。如果一笔订单有多行明细，先确认订单号、金额和状态分别记录在哪一层。
+3. **运行一条查询。** 新建 SQL 标签，执行选区或光标所在的单条语句。下面的例子与上图一致，假设 PostgreSQL 的 `public.orders` 每行代表一笔订单。请换成自己的表名和字段。
+
+```sql
+SELECT channel, COUNT(*) AS orders, SUM(amount) AS revenue
+FROM public.orders
+GROUP BY channel
+ORDER BY revenue DESC;
+```
+
+| 常用操作 | Windows | macOS |
+| --- | --- | --- |
+| 打开表 / 新建查询 | Ctrl+O / Ctrl+N | ⌘O / ⌘N |
+| 执行 SQL / 保存到文件 | Ctrl+Enter / Ctrl+S | ⌘↩ / ⌘S |
+| 复制选区并带上列名 | Ctrl+Shift+C | ⇧⌘C |
+
+<details>
+<summary>查看连接向导与表结构</summary>
+
+![设置向导中的四种数据库连接](docs/images/desktop-setup.jpg)
+
+![深色模式下检查示例订单表的字段和类型](docs/images/desktop-schema.jpg)
+
+</details>
+
+<a id="analysis"></a>
+
+### 用自然语言复核结果
+
+在[模型配置](docs/model-management.md)中接入本机或远程模型，测试并设为默认。选中订单表后，可以试试下面的问题。
+
+> 按渠道统计订单数和金额。把取消订单单独列出，比较剔除前后的渠道排名。先说明你使用了哪些状态值。
+
+点击数字旁的引用，检查来源行、过滤条件和 SQL。没有引用时，到「证据 → 结果」打开查询明细。模型可能误解指标，尤其要检查退款、重复订单和币种。
+
+在 **Windows v0.2.0** 中，可以点「可视化」要求生成[交互图表](docs/architecture-v2/intelligent-ui.md)。切换图表和明细、给已保存的结果排序都不重跑 SQL。对源表执行数据库排序则会重新查询。
+
+<a id="mcp"></a>
+
+## 让其他 AI 工具只读访问指定表
+
+[MCP 服务](docs/windows-desktop.md#mcp)默认关闭。可以单独给本机的 Codex 或其他支持 stdio 的客户端授权，无需配置桌面版内置模型。
+
+1. 保存一个只读连接，打开「应用菜单 → MCP 服务」，开启服务并新建客户端。
+2. 选择允许访问的表或视图。业务文档单独授权。初次接入建议只选一张表并启用「逐次确认」。
+3. 把生成的配置复制到对应工具的本机用户设置，重新连接。先请求查看表结构，再检查待执行的 SQL。
+
+<details>
+<summary>示例 · 只授权订单表，保留退款表的访问限制</summary>
+
+![在 MCP 表选择器中勾选 sales.orders，未勾选 sales.refunds](docs/images/desktop-mcp.png)
+
+</details>
+
+接入配置包含客户端密钥，请勿提交到代码仓库。需要行级或列级限制时，请在数据库端创建专用视图并限制账号权限。撤销授权无法收回客户端已经读取的数据。
+
+<a id="privacy"></a>
+
+## 数据保存在何处
+
+| 内容 | Windows | macOS |
+| --- | --- | --- |
+| 默认工作台数据 | `%LOCALAPPDATA%\D4t4gent\data` | `~/Library/Application Support/D4t4gent/data` |
+| 凭据主密钥保护 | 当前用户的 DPAPI | 登录钥匙串 |
+| 完全退出 | 托盘菜单 → 退出应用 | ⌘Q |
+
+- **数据外发。** 分析服务只监听本机回环地址。使用远程模型时，问题、表结构、业务资料和部分查询结果可能发往服务商。外部 MCP 客户端也可能将获准读取的数据交给自己的模型。
+- **升级与迁移。** 保存 SQL 草稿，等待任务结束，完全退出应用，再备份实际工作台目录并保留原用户和密钥。关闭主窗口会让服务留在后台。跨系统使用时请重新配置凭据。详见 [Windows 路径迁移](docs/windows-desktop.md#locations)和 [Mac 数据迁移](docs/macos-desktop.md#数据与迁移)。
 
 ## Build
 
-在 Mac 上准备 Node.js 24、Rust 和 Xcode 命令行工具。安装两个 Mac 编译目标后运行 `npm ci` 和 `npm run desktop:build:mac`。完整环境和验证方法见 [Mac 构建指南](docs/macos-desktop.md#build)。
+已有安装包的用户可以跳过本节。要复现某个版本，请在安装依赖前检出对应标签。
 
-在 Windows x64 上准备 PowerShell 7、Node.js 24 x64、Rust stable、匹配的 Windows 编译工具链和 NSIS 3。
-
-```powershell
+```sh
 git clone https://github.com/Dasein2/D4t4gent-Desktop.git
-Set-Location D4t4gent-Desktop
+cd D4t4gent-Desktop
 npm ci
 npm run check
-npm run desktop:build
 ```
 
-安装包和校验文件生成在 `desktop/release/`。源码保留了与 Web 版共用的分析引擎、前端和测试工具。Windows 应用从 `desktop/src-tauri/` 启动，调用 `src/desktop/` 中的本地服务。完整的构建环境、数据库测试和托盘复测步骤见[开发指南](docs/windows-desktop.md)。
+| 构建目标 | 准备环境 | 命令 |
+| --- | --- | --- |
+| [Windows x64](docs/windows-desktop.md#从源码构建) | Node.js 24 x64、PowerShell 7、Rust stable、Windows 编译工具链、NSIS 3 | `npm run desktop:build` |
+| [macOS Universal](docs/macos-desktop.md#build) | Node.js 24、Xcode 命令行工具、Rust stable 及两个 Apple 编译目标 | `npm run desktop:build:mac` |
+
+构建产物位于 `desktop/release/`。源码中的版本号与可下载的安装包可能不同，请以[发布页附件](https://github.com/Dasein2/D4t4gent-Desktop/releases)为准。
 
 ## Contributing
 
-欢迎在 [Issues](https://github.com/Dasein2/D4t4gent-Desktop/issues) 提交问题。请附操作系统版本、芯片架构、应用版本、复现步骤和脱敏后的报错。请勿上传数据库连接串、密钥、真实查询结果或用户目录。
+请在 [Issues](https://github.com/Dasein2/D4t4gent-Desktop/issues) 提供系统版本、芯片架构、应用版本、复现步骤和脱敏后的报错。请勿上传真实数据、连接串、密钥或 MCP 配置。
 
 ## License
 
-项目原创代码采用 [MIT 许可证](LICENSE)。第三方软件、字体和图标适用各自的许可条款，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
+项目原创代码采用 [MIT 许可证](LICENSE)。第三方软件、字体与图标遵循各自的许可条款，详见[第三方声明](THIRD_PARTY_NOTICES.md)。

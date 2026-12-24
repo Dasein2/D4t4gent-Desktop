@@ -2,12 +2,14 @@
 
 工作台面向 **macOS 14 及以上版本**。Apple 芯片和 Intel Mac 共用一个通用应用，主程序和 Node.js 均提供两种架构。应用随附本地服务，使用时无需安装 Node.js、数据库驱动或 Docker。
 
+> 当前可下载的 Mac 安装包为 **v0.1.3**。v0.2.0 仅发布 Windows 安装包。需要与 Mac 安装包对应的源码，请使用 [v0.1.3 标签](https://github.com/Dasein2/D4t4gent-Desktop/tree/v0.1.3)。
+
 ## 安装与首次启动
 
 1. 在 [v0.1.3 下载页](https://github.com/Dasein2/D4t4gent-Desktop/releases/tag/v0.1.3) 选择 DMG 或 ZIP，并把对应的 `.sha256` 文件放到同一文件夹。可在「终端」进入该文件夹，执行下方与所选文件对应的校验命令，确认结果为 `OK`。
 2. 打开 DMG，把 **D4t4gent** 拖到 **Applications**，然后推出磁盘映像。使用 ZIP 时，在访达中解压，把 `D4t4gent.app` 拖到「应用程序」。
 3. 从「应用程序」启动。首次打开可能需要允许访问当前用户的登录钥匙串。使用局域网数据库、本地模型或指定导出位置时，根据实际需要授权。
-4. 只浏览源表或写只读 SQL 时可跳过模型配置。连接测试数据库后用 ⌘O 打开表，用 ⌘N 新建查询。内置 AI 分析需要另行配置模型服务。
+4. 只浏览源表或写只读 SQL 时可跳过模型配置。连接测试数据库后用 ⌘O 打开表，用 ⌘N 新建查询。内置 AI 分析需要另行[配置模型服务](model-management.md)。
 
 ```sh
 shasum -a 256 -c D4t4gent-0.1.3-macos-universal.dmg.sha256
